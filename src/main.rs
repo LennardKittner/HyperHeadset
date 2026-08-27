@@ -11,18 +11,10 @@ mod tray_battery_icon_state;
 
 #[cfg(feature = "eq-support")]
 use hyper_headset::eq::session::EqSession;
-
-#[cfg(not(feature = "eq-support"))]
-fn warn_eq_unavailable_once(can_set_equalizer: bool) {
-    if can_set_equalizer {
-        static EQ_WARNING: std::sync::Once = std::sync::Once::new();
-        EQ_WARNING.call_once(|| {
-            eprintln!(
-                "This headset supports EQ presets. Rebuild with --features eq-support to enable."
-            )
-        });
-    }
-}
+use hyper_headset::{
+    arguments::VERBOSE,
+    udev_rule::{act_as_askpass_handler, prompt_user_for_udev_rule},
+};
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
@@ -30,6 +22,7 @@ fn main() {
     use std::sync::mpsc;
 
     use hyper_headset::devices::{DeviceEvent, DeviceProperties};
+    use hyper_headset::warn_eq_unavailable_once;
     use hyper_headset::VERBOSE;
     use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
 
@@ -198,20 +191,24 @@ fn main() {
         .unwrap();
 }
 
+//TODO:
+// - refresh time waiting issue fix using futures
+// - use socket if available
+// - handle eq stuff
+
 #[cfg(target_os = "linux")]
 #[tokio::main]
 async fn main() {
     use clap::ArgAction;
     use clap::{Arg, Command};
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+    use hyper_headset::socket::SocketHandler;
+    use hyper_headset::warn_eq_unavailable_once;
     use std::sync::mpsc;
     use std::time::Duration;
 
     use hyper_headset::devices::{connect_compatible_device, DeviceEvent};
     use status_tray::{StatusTray, TrayHandler};
-
-    use hyper_headset::prompt_user_for_udev_rule;
-    use hyper_headset::{act_as_askpass_handler, VERBOSE};
 
     if let Ok(name) = std::env::current_exe() {
         if let Some(name) = name.to_str() {
@@ -222,6 +219,9 @@ async fn main() {
             }
         }
     }
+
+    let allow_socket = std::env::var("NO_SOCKET").is_err();
+
     prompt_user_for_udev_rule();
     let matches = Command::new(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
@@ -291,6 +291,18 @@ async fn main() {
     #[cfg(feature = "eq-support")]
     let mut eq = EqSession::new();
 
+    let mut socket_handler = if allow_socket {
+        Some(match SocketHandler::new() {
+            Ok(handler) => handler,
+            Err(err) => {
+                eprintln!("Failed to open socket with error: {err}");
+                return;
+            }
+        })
+    } else {
+        None
+    };
+
     loop {
         // (Re-)connect to device
         let mut device = loop {
@@ -335,6 +347,11 @@ async fn main() {
                         eprintln!("Failed to press key on mute: {e}");
                     }
                 }
+            }
+
+            //TODO: handle refresh interval
+            if let Some(socket_handler) = &mut socket_handler {
+                socket_handler.handle_client_requests(&mut device, refresh_interval);
             }
 
             // Process tray device commands
