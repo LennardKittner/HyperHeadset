@@ -135,6 +135,7 @@ pub struct ApplicationArguments {
     #[arg(long, action = clap::ArgAction::SetTrue, help = "Use JSON output. Time is in seconds.")]
     pub json: bool,
 
+    #[cfg(target_os = "linux")]
     #[arg(long, action = clap::ArgAction::SetTrue, help = "Using this flag will keep the program alive and start a socket for IPC")]
     pub socket: bool,
 
@@ -240,6 +241,7 @@ pub fn handle_arguments(
     if socket_arguments && arguments.verbose {
         return Err("Invalid argument \"verbose\"".to_string());
     }
+    #[cfg(target_os = "linux")]
     if socket_arguments && arguments.socket {
         return Err("Invalid argument \"socket\"".to_string());
     }
