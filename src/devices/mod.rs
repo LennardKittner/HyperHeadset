@@ -726,6 +726,37 @@ impl DeviceProperties {
         ]
     }
 
+    pub fn to_json(&self) -> String {
+        let mut headset_info_json = "{\n  ".to_string();
+
+        let json_properties: Vec<String> = self
+            .get_properties()
+            .iter()
+            .filter_map(|property| match property {
+                PropertyDescriptorWrapper::Int(property_descriptor, _items) => property_descriptor
+                    .data
+                    .map(|data| format!("\"{}\": {}", property_descriptor.name, data)),
+                PropertyDescriptorWrapper::Bool(property_descriptor) => property_descriptor
+                    .data
+                    .map(|data| format!("\"{}\": {}", property_descriptor.name, data)),
+                PropertyDescriptorWrapper::String(property_descriptor) => property_descriptor
+                    .data
+                    .as_ref()
+                    .map(|data| format!("\"{}\": \"{}\"", property_descriptor.name, data)),
+                #[cfg(feature = "eq-support")]
+                PropertyDescriptorWrapper::SelectEQ { descriptor, .. } => descriptor
+                    .data
+                    .as_ref()
+                    .map(|data| format!("\"{}\": \"{}\"", descriptor.name, data)),
+            })
+            .collect();
+
+        headset_info_json += &json_properties.join(",\n  ");
+
+        headset_info_json += "\n}";
+        headset_info_json
+    }
+
     pub fn to_string_with_padding(&self, padding: usize) -> String {
         self.get_properties()
             .iter()
