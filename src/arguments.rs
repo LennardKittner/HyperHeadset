@@ -104,7 +104,8 @@ pub struct ApplicationArguments {
         long,
         alias = "refresh_interval",
         value_parser = clap::value_parser!(u64),
-        help = "Set the refresh interval (in seconds)",
+        help = "Set the refresh interval (in seconds) only used when the app does more than one query e.g. when providing a socket",
+        requires = "socket",
         default_value = "3",
     )]
     pub refresh_interval: Option<u64>,
