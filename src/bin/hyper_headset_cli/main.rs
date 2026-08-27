@@ -1,18 +1,91 @@
 #[cfg(feature = "eq-editor")]
 mod eq_editor;
 
-use std::{process::exit, time::Duration};
+#[cfg(target_os = "linux")]
+use std::io;
+use std::time::Duration;
 
-use clap::{Arg, ArgAction, Command};
+use clap::Parser;
+#[cfg(target_os = "linux")]
+use hyper_headset::devices::Headset;
 use hyper_headset::{
-    devices::{connect_compatible_device, DeviceError, DeviceEvent, DeviceProperties, Headset},
-    VERBOSE,
+    arguments::{create_command_for_headset, handle_arguments, ApplicationArguments, VERBOSE},
+    devices::connect_compatible_device,
 };
 
-const SHOW_ALL_OPTIONS: bool = false;
+#[cfg(target_os = "linux")]
+fn run_socket_loop(mut previous_device: Headset) -> io::Result<()> {
+    use hyper_headset::socket::SocketHandler;
+    use hyper_headset::warn_eq_unavailable_once;
+    use std::time::Duration;
+
+    use hyper_headset::devices::{connect_compatible_device, DeviceEvent};
+
+    let refresh_interval = 1; //TODO
+    let refresh_interval = Duration::from_secs(refresh_interval);
+
+    #[cfg(feature = "eq-support")]
+    let mut eq = EqSession::new();
+
+    let mut socket_handler = SocketHandler::new()?;
+
+    let mut device = previous_device;
+    loop {
+        // Run tick loop while connected
+        let mut run_counter = 0;
+        loop {
+            match if run_counter % 30 == 0 {
+                device.active_refresh_state()
+            } else {
+                device.passive_refresh_state()
+            } {
+                Ok(()) => (),
+                Err(error) => {
+                    eprintln!("{error}");
+                    break; // exit tick loop to retry connection in the outer loop
+                }
+            };
+
+            socket_handler.handle_client_requests(&mut device, refresh_interval);
+
+            // Per-tick EQ session work: pick up watcher changes, sync
+            // active preset on reconnect.
+            #[cfg(feature = "eq-support")]
+            if let Some(ref mut eq) = eq {
+                if let Some(dev) = device.hid_mut() {
+                    eq.load_if_config_changed(&mut **dev);
+                    eq.sync_if_reconnected(&mut **dev);
+                }
+            }
+
+            run_counter += 1;
+        }
+
+        // (Re-)connect to device
+        device = loop {
+            match connect_compatible_device() {
+                Ok(d) => break d,
+                Err(e) => {
+                    eprintln!("Connecting failed with error: {e}");
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        };
+
+        #[cfg(feature = "eq-support")]
+        if let Some(ref mut eq) = eq {
+            if let Some(dev) = device.hid_mut() {
+                eq.bind_device(&mut **dev);
+            }
+        }
+        #[cfg(not(feature = "eq-support"))]
+        warn_eq_unavailable_once(device.device_properties().can_set_equalizer);
+    }
+}
 
 // Frequency-to-index mapping for CLI band references.
 // Must stay in sync with hyper_headset::eq::EQ_FREQUENCIES.
+#[cfg(feature = "eq-support")]
 const EQ_FREQUENCIES: [(u32, u8); 10] = [
     (32, 0),
     (64, 1),
@@ -32,6 +105,7 @@ const EQ_FREQUENCIES: [(u32, u8); 10] = [
 /// - A bare integer 0-9 (interpreted as band INDEX, not frequency)
 /// - A frequency with suffix: e.g. "1khz", "64hz", "250Hz", "16KHZ"
 ///   Suffixes are case-insensitive. The trailing 'z' is optional (e.g. "1kh" works).
+#[cfg(feature = "eq-support")]
 fn parse_band_ref(s: &str) -> Result<u8, String> {
     let s = s.trim();
 
@@ -99,6 +173,7 @@ fn parse_band_ref(s: &str) -> Result<u8, String> {
 }
 
 /// Parse a "BAND=DB" pair into (band_index, db_value).
+#[cfg(feature = "eq-support")]
 fn parse_eq_pair(s: &str) -> Result<(u8, f32), String> {
     let (band_str, db_str) = s.split_once('=').ok_or_else(|| {
         format!(
@@ -126,173 +201,12 @@ fn parse_eq_pair(s: &str) -> Result<(u8, f32), String> {
     Ok((band_index, db_value))
 }
 
-/// helper function to enable help messages
-fn device_supports<F>(device: &Result<Headset, DeviceError>, f: F) -> bool
-where
-    F: FnOnce(&DeviceProperties) -> bool,
-{
-    device
-        .as_ref()
-        .map(|headset| f(&headset.device_properties()))
-        .unwrap_or(false)
-}
-
-fn create_command(device: &Result<Headset, DeviceError>) -> Command {
-    #[allow(unused_mut)]
-    let mut cmd = Command::new(env!("CARGO_PKG_NAME"))
-        .version(env!("CARGO_PKG_VERSION"))
-        .disable_version_flag(false)
-        .disable_help_flag(true)
-        .author(env!("CARGO_PKG_AUTHORS"))
-        .about("A CLI application for monitoring and managing HyperX headsets.")
-        .after_help("Help only lists commands supported by this headset.")
-        .arg(
-            Arg::new("automatic-shutdown")
-                .long("automatic-shutdown")
-                .alias("automatic_shutdown")
-                .required(false)
-                .help(
-                    "Set the delay in minutes after which the headset will automatically shutdown.\n0 will disable automatic shutdown.",
-                )
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_automatic_shutdown))
-                .value_parser(clap::value_parser!(u8)),
-        )
-        .arg(
-            Arg::new("mute")
-                .long("mute")
-                .required(false)
-                .help("Mute or unmute the headset.")
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_mute))
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(
-            Arg::new("enable-side-tone")
-                .long("enable-side-tone")
-                .alias("enable_side_tone")
-                .required(false)
-                .help("Enable or disable side tone.")
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_side_tone))
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(
-            Arg::new("side-tone-volume")
-                .long("side-tone-volume")
-                .alias("side_tone_volume")
-                .required(false)
-                .help("Set the side tone volume.")
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_side_tone_volume))
-                .value_parser(clap::value_parser!(u8)),
-        )
-        .arg(
-            Arg::new("enable-voice-prompt")
-                .long("enable-voice-prompt")
-                .alias("enable_voice_prompt")
-                .required(false)
-                .help("Enable voice prompt. This may not be supported on your device.")
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_voice_prompt))
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(
-            Arg::new("surround-sound")
-                .long("surround-sound")
-                .alias("surround_sound")
-                .required(false)
-                .help("Enables surround sound. This may be on by default and cannot be changed on your device.")
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_surround_sound))
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(
-            Arg::new("mute-playback")
-                .long("mute-playback")
-                .alias("mute_playback")
-                .required(false)
-                .help("Mute or unmute playback. This may not be supported on your device.")
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_silent_mode))
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(
-            Arg::new("activate-noise-gate")
-                .long("activate-noise-gate")
-                .alias("activate_noise_gate")
-                .required(false)
-                .help("Activates noise gate.")
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_noise_gate))
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(
-            Arg::new("eq-profile")
-                .long("eq-profile")
-                .required(false)
-                .value_name("BAND=DB,...")
-                .help(
-                    "Set full EQ profile. Unspecified bands reset to 0 dB.\n\
-                     BAND: index 0-9 or frequency (1khz, 250hz). Bare integers are indices, not Hz.\n\
-                     \x20 [0=32Hz, 1=64Hz, 2=125Hz, 3=250Hz, 4=500Hz, 5=1kHz, 6=2kHz, 7=4kHz, 8=8kHz, 9=16kHz]\n\
-                     DB: -12.0 to 12.0.\n\
-                     Example: --eq-profile 5=-12.0,1khz=3.0,16khz=4.0",
-                )
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_equalizer)),
-        )
-        .arg(
-            Arg::new("eq-band")
-                .long("eq-band")
-                .required(false)
-                .action(ArgAction::Append)
-                .value_name("BAND=DB[,...]")
-                .help(
-                    "Adjust specific bands. Repeatable, comma-separated (last write wins per band).\n\
-                     Others unchanged. Use alone or with --eq-profile (overrides on top of the profile).\n\
-                     See --eq-profile for band/dB reference.\n\
-                     Example: --eq-band 5=-12.0,1khz=3.0 --eq-band 1=-12.0",
-                )
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_equalizer)),
-        )
-        .arg(
-            Arg::new("verbose")
-                .long("verbose")
-                .short('v')
-                .action(ArgAction::SetTrue)
-                .required(false)
-                .help("Use verbose output"),
-        )
-        .arg(
-            Arg::new("help")
-                .long("help")
-                .short('h')
-                .action(ArgAction::SetTrue)
-                .help("Print help"),
-        )
-        .arg(
-            Arg::new("json")
-                .long("json")
-                .default_value("false")
-                .action(ArgAction::SetTrue)
-                .required(false)
-                .help("Use JSON output. Time is in seconds."),
-        );
-
-    // Feature-gated TUI editor arg
-    #[cfg(feature = "eq-editor")]
-    {
-        cmd = cmd.arg(
-            Arg::new("eq")
-                .long("eq")
-                .action(ArgAction::SetTrue)
-                .help(
-                    "Open interactive EQ editor (TUI).\nThis may not be supported on your device.",
-                )
-                .hide(!SHOW_ALL_OPTIONS && !device_supports(device, |d| d.can_set_equalizer)),
-        );
-    }
-
-    cmd
-}
-
+//TODO: enable stdin instead of socket
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        use hyper_headset::act_as_askpass_handler;
-        use hyper_headset::prompt_user_for_udev_rule;
+        use hyper_headset::udev_rule::act_as_askpass_handler;
+        use hyper_headset::udev_rule::prompt_user_for_udev_rule;
 
         if let Ok(name) = std::env::current_exe() {
             if let Some(name) = name.to_str() {
@@ -306,21 +220,12 @@ fn main() {
         prompt_user_for_udev_rule();
     }
 
-    let device = Err(DeviceError::NoDeviceFound());
-
     // prep help without any headset specific options
-    let command = create_command(&device);
-    let matches = command.get_matches();
-    VERBOSE.set(matches.get_flag("verbose")).unwrap();
+    let args = ApplicationArguments::parse();
+
+    let _ = VERBOSE.set(args.verbose);
 
     let device = connect_compatible_device();
-
-    // print help with headset specific options
-    if matches.get_flag("help") {
-        let mut command = create_command(&device);
-        command.print_long_help().unwrap();
-        exit(0);
-    }
 
     let mut device = match device {
         Ok(device) => device,
@@ -329,6 +234,13 @@ fn main() {
             std::process::exit(1)
         }
     };
+
+    // print help with headset specific options
+    if args.help {
+        let mut command = create_command_for_headset(&device);
+        let _ = command.print_long_help();
+        return;
+    }
 
     let _can_set_eq = device.device_properties().can_set_equalizer;
 
@@ -408,116 +320,86 @@ fn main() {
         }
     }
 
-    // Collect device commands from CLI args
-    let mut commands: Vec<DeviceEvent> = Vec::new();
-
-    if let Some(delay) = matches.get_one::<u8>("automatic-shutdown") {
-        commands.push(DeviceEvent::AutomaticShutdownAfter(Duration::from_secs(
-            *delay as u64 * 60,
-        )));
-    }
-    if let Some(mute) = matches.get_one::<bool>("mute") {
-        commands.push(DeviceEvent::Muted(*mute));
-    }
-    if let Some(enable) = matches.get_one::<bool>("enable-side-tone") {
-        commands.push(DeviceEvent::SideToneOn(*enable));
-    }
-    if let Some(volume) = matches.get_one::<u8>("side-tone-volume") {
-        commands.push(DeviceEvent::SideToneVolume(*volume));
-    }
-    if let Some(enable) = matches.get_one::<bool>("enable-voice-prompt") {
-        commands.push(DeviceEvent::VoicePrompt(*enable));
-    }
-    if let Some(surround_sound) = matches.get_one::<bool>("surround-sound") {
-        commands.push(DeviceEvent::SurroundSound(*surround_sound));
-    }
-    if let Some(mute_playback) = matches.get_one::<bool>("mute-playback") {
-        commands.push(DeviceEvent::Silent(*mute_playback));
-    }
-    if let Some(activate) = matches.get_one::<bool>("activate-noise-gate") {
-        commands.push(DeviceEvent::NoiseGateActive(*activate));
+    // json, raw, and help are handled separately because the state should be printed after all the
+    // commands have been executed and a refresh has been performed but handle_arguments does not
+    // refresh the state
+    if let Err(err) = handle_arguments(false, &args, &mut device) {
+        eprintln!("{err}");
     }
 
-    for command in commands {
-        if let Err(e) = device.try_apply(command) {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    }
-
-    // --eq-profile: full profile (unspecified bands reset to 0 dB)
-    // --eq-band: adjust specific bands only
-    // If both are given, --eq-profile sets the base profile, --eq-band overrides on top.
-    let mut eq_pairs: Option<Vec<(u8, f32)>> = None;
-
-    if let Some(val) = matches.get_one::<String>("eq-profile") {
-        // Start with all bands at 0 dB
-        let mut eq_map: std::collections::BTreeMap<u8, f32> =
-            (0u8..10).map(|i| (i, 0.0f32)).collect();
-        for part in val.split(',') {
-            let part = part.trim();
-            if part.is_empty() {
-                continue;
-            }
-            match parse_eq_pair(part) {
-                Ok((band, db)) => {
-                    eq_map.insert(band, db);
-                }
-                Err(err) => {
-                    eprintln!("ERROR: --eq-profile: {}", err);
-                    std::process::exit(1);
-                }
-            }
-        }
-        eq_pairs = Some(eq_map.into_iter().collect());
-    }
-
-    if let Some(values) = matches.get_many::<String>("eq-band") {
-        let pairs = eq_pairs.get_or_insert_with(Vec::new);
-        for val in values {
-            for part in val.split(',') {
-                let part = part.trim();
-                if part.is_empty() {
-                    continue;
-                }
-                match parse_eq_pair(part) {
-                    Ok((band, db)) => {
-                        // Override if band already exists, otherwise append
-                        if let Some(existing) = pairs.iter_mut().find(|(b, _)| *b == band) {
-                            existing.1 = db;
-                        } else {
-                            pairs.push((band, db));
-                        }
-                    }
-                    Err(err) => {
-                        eprintln!("ERROR: --eq-band: {}", err);
-                        std::process::exit(1);
-                    }
-                }
-            }
-        }
-    }
-
-    if let Some(ref pairs) = eq_pairs {
-        if let Some(dev) = device.hid_mut() {
-            if let Some(packets) = dev.set_equalizer_bands_packets(pairs) {
-                for packet in packets {
-                    dev.prepare_write();
-                    if let Err(err) = dev.write_hid_report(&packet) {
-                        eprintln!("Failed to set equalizer with error: {:?}", err);
-                        std::process::exit(1);
-                    }
-                    std::thread::sleep(Duration::from_millis(3));
-                }
-            } else {
-                eprintln!("ERROR: Equalizer control is not supported on this device");
-                std::process::exit(1);
-            }
-        } else {
-            eprintln!("ERROR: Equalizer control is not supported over Bluetooth");
-            std::process::exit(1);
-        }
-    }
+    // // --eq-profile: full profile (unspecified bands reset to 0 dB)
+    // // --eq-band: adjust specific bands only
+    // // If both are given, --eq-profile sets the base profile, --eq-band overrides on top.
+    // let mut eq_pairs: Option<Vec<(u8, f32)>> = None;
+    //
+    // if let Some(val) = matches.get_one::<String>("eq-profile") {
+    //     // Start with all bands at 0 dB
+    //     let mut eq_map: std::collections::BTreeMap<u8, f32> =
+    //         (0u8..10).map(|i| (i, 0.0f32)).collect();
+    //     for part in val.split(',') {
+    //         let part = part.trim();
+    //         if part.is_empty() {
+    //             continue;
+    //         }
+    //         match parse_eq_pair(part) {
+    //             Ok((band, db)) => {
+    //                 eq_map.insert(band, db);
+    //             }
+    //             Err(err) => {
+    //                 eprintln!("ERROR: --eq-profile: {}", err);
+    //                 std::process::exit(1);
+    //             }
+    //         }
+    //     }
+    //     eq_pairs = Some(eq_map.into_iter().collect());
+    // }
+    //
+    // if let Some(values) = matches.get_many::<String>("eq-band") {
+    //     let pairs = eq_pairs.get_or_insert_with(Vec::new);
+    //     for val in values {
+    //         for part in val.split(',') {
+    //             let part = part.trim();
+    //             if part.is_empty() {
+    //                 continue;
+    //             }
+    //             match parse_eq_pair(part) {
+    //                 Ok((band, db)) => {
+    //                     // Override if band already exists, otherwise append
+    //                     if let Some(existing) = pairs.iter_mut().find(|(b, _)| *b == band) {
+    //                         existing.1 = db;
+    //                     } else {
+    //                         pairs.push((band, db));
+    //                     }
+    //                 }
+    //                 Err(err) => {
+    //                     eprintln!("ERROR: --eq-band: {}", err);
+    //                     std::process::exit(1);
+    //                 }
+    //             }
+    //         }
+    //     }
+    // }
+    //
+    // if let Some(ref pairs) = eq_pairs {
+    //     if let Some(dev) = device.hid_mut() {
+    //         if let Some(packets) = dev.set_equalizer_bands_packets(pairs) {
+    //             for packet in packets {
+    //                 dev.prepare_write();
+    //                 if let Err(err) = dev.write_hid_report(&packet) {
+    //                     eprintln!("Failed to set equalizer with error: {:?}", err);
+    //                     std::process::exit(1);
+    //                 }
+    //                 std::thread::sleep(Duration::from_millis(3));
+    //             }
+    //         } else {
+    //             eprintln!("ERROR: Equalizer control is not supported on this device");
+    //             std::process::exit(1);
+    //         }
+    //     } else {
+    //         eprintln!("ERROR: Equalizer control is not supported over Bluetooth");
+    //         std::process::exit(1);
+    //     }
+    // }
 
     std::thread::sleep(Duration::from_secs_f64(0.5));
 
@@ -553,50 +435,16 @@ fn main() {
         props
     };
 
-    if let Some(output_json) = matches.get_one::<bool>("json") {
-        if *output_json {
-            let mut headset_info_json = "{\n  ".to_string();
-
-            let json_properties: Vec<String> = props
-                .get_properties()
-                .iter()
-                .filter_map(|property| match property {
-                    hyper_headset::devices::PropertyDescriptorWrapper::Int(
-                        property_descriptor,
-                        _items,
-                    ) => property_descriptor
-                        .data
-                        .map(|data| format!("\"{}\": {}", property_descriptor.name, data)),
-                    hyper_headset::devices::PropertyDescriptorWrapper::Bool(
-                        property_descriptor,
-                    ) => property_descriptor
-                        .data
-                        .map(|data| format!("\"{}\": {}", property_descriptor.name, data)),
-                    hyper_headset::devices::PropertyDescriptorWrapper::String(
-                        property_descriptor,
-                    ) => property_descriptor
-                        .data
-                        .as_ref()
-                        .map(|data| format!("\"{}\": \"{}\"", property_descriptor.name, data)),
-                    #[cfg(feature = "eq-support")]
-                    hyper_headset::devices::PropertyDescriptorWrapper::SelectEQ {
-                        descriptor,
-                        ..
-                    } => descriptor
-                        .data
-                        .as_ref()
-                        .map(|data| format!("\"{}\": \"{}\"", descriptor.name, data)),
-                })
-                .collect();
-
-            headset_info_json += &json_properties.join(",\n  ");
-
-            headset_info_json += "\n}";
-            println!("{}", headset_info_json);
-        } else {
-            println!("{}", props);
+    if args.json {
+        println!("{}", props.to_json());
+    }
+    #[cfg(target_os = "linux")]
+    if args.socket {
+        if let Err(e) = run_socket_loop(device) {
+            eprintln!("Error while setting up socket: {e}");
         }
-    } else {
+    }
+    if !args.json {
         println!("{}", props);
     }
 }
