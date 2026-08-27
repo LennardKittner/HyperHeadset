@@ -99,6 +99,16 @@ pub struct ApplicationArguments {
     )]
     pub activate_noise_gate: Option<bool>,
 
+    #[cfg(target_os = "linux")]
+    #[arg(
+        long,
+        alias = "refresh_interval",
+        value_parser = clap::value_parser!(u64),
+        help = "Set the refresh interval (in seconds)",
+        default_value = "3",
+    )]
+    pub refresh_interval: Option<u64>,
+
     #[cfg(feature = "eq-support")]
     #[arg(
         long,
@@ -244,6 +254,10 @@ pub fn handle_arguments(
     #[cfg(target_os = "linux")]
     if socket_arguments && arguments.socket {
         return Err("Invalid argument \"socket\"".to_string());
+    }
+    #[cfg(target_os = "linux")]
+    if socket_arguments && arguments.refresh_interval.is_some() {
+        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
     }
     if arguments.help {
         return Ok(create_command_for_headset(device)

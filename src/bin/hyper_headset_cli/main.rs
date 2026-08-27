@@ -14,15 +14,12 @@ use hyper_headset::{
 };
 
 #[cfg(target_os = "linux")]
-fn run_socket_loop(mut previous_device: Headset) -> io::Result<()> {
+fn run_socket_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
     use hyper_headset::socket::SocketHandler;
     use hyper_headset::warn_eq_unavailable_once;
     use std::time::Duration;
 
-    use hyper_headset::devices::{connect_compatible_device, DeviceEvent};
-
-    let refresh_interval = 1; //TODO
-    let refresh_interval = Duration::from_secs(refresh_interval);
+    use hyper_headset::devices::connect_compatible_device;
 
     #[cfg(feature = "eq-support")]
     let mut eq = EqSession::new();
@@ -440,7 +437,10 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     if args.socket {
-        if let Err(e) = run_socket_loop(device) {
+        if let Err(e) = run_socket_loop(
+            device,
+            Duration::from_secs(args.refresh_interval.unwrap_or(3)),
+        ) {
             eprintln!("Error while setting up socket: {e}");
         }
     }
