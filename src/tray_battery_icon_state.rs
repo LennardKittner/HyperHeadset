@@ -10,6 +10,7 @@ const HEADSET: &str = "audio-headset";
 #[cfg(target_os = "linux")]
 const HEADSET_FALLBACK: &str = "headset";
 
+/// information used to select the battery icon
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrayBatteryIconState {
     NoDevice,
@@ -18,6 +19,7 @@ pub enum TrayBatteryIconState {
     Connected { percent: u8, charging: bool },
 }
 
+/// information used to generate the battery icon
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg(target_os = "windows")]
 pub struct WindowsIconKey {
@@ -26,6 +28,7 @@ pub struct WindowsIconKey {
 }
 
 impl TrayBatteryIconState {
+    /// create the icon state from properties
     pub fn from_device_properties(device_properties: Option<&DeviceProperties>) -> Self {
         let Some(device_properties) = device_properties else {
             return Self::NoDevice;
@@ -46,6 +49,8 @@ impl TrayBatteryIconState {
         }
     }
 
+    /// generate information for creating the icon
+    ///TODO: why do we need this representation
     #[cfg(target_os = "windows")]
     pub fn windows_icon_key(self) -> Option<WindowsIconKey> {
         match self {
@@ -69,6 +74,7 @@ impl TrayBatteryIconState {
             .cloned()
     }
 
+    /// determine the appropriate battery icon name
     #[cfg(target_os = "linux")]
     pub fn linux_icon_name(self, monochrome: bool, theme_name: Option<&String>) -> String {
         // Themes are inconsistent about which variants they ship, so always try both the

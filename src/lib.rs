@@ -20,6 +20,7 @@ pub mod arguments;
 
 pub const CHANNEL_BUFFER_SIZE: usize = 128;
 
+/// only prints in debug mode or when verbose
 #[macro_export]
 macro_rules! debug_println {
     ($($args:tt)*) => {
@@ -33,6 +34,7 @@ macro_rules! debug_println {
     };
 }
 
+/// prints the error in debug or verbose mode
 #[macro_export]
 macro_rules! debug_log_error_ret {
     ($err:expr) => {{
@@ -51,6 +53,7 @@ macro_rules! debug_log_error_ret {
     }};
 }
 
+/// prints the error in debug or verbose mode and consumes the result
 #[macro_export]
 macro_rules! debug_log_error {
     ($err:expr) => {{
@@ -136,6 +139,7 @@ pub fn launch_eq_editor() {
     }
 }
 
+/// open a web URL
 pub fn open_url(url: &str) {
     #[cfg(target_os = "linux")]
     {
@@ -153,6 +157,7 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// put text in the clipboard
 pub fn copy_to_clipboard(text: &str) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -238,6 +243,8 @@ pub fn copy_to_clipboard(text: &str) -> bool {
     }
 }
 
+/// warns the user in case their headset supports equalizers but the feature is disabled.
+/// This warning is only issued once per program launch
 #[cfg(not(feature = "eq-support"))]
 pub fn warn_eq_unavailable_once(can_set_equalizer: bool) {
     if can_set_equalizer {

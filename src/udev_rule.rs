@@ -10,13 +10,15 @@ pub const UDEV_RULES: &str = include_str!("./../99-HyperHeadset.rules");
 pub const NO_AUTO_UDEV_ENV: &str = "HYPERHEADSET_NO_AUTO_UDEV";
 pub const RULE_CREATION_DELY: Duration = Duration::from_millis(500);
 
+/// describes the state of a udev rule
 #[derive(Debug)]
-pub enum RuleState {
+enum RuleState {
     RuleExists(bool),
     RuleMatch(bool),
 }
 
-pub fn check_rule(path: &str, rules: &str) -> RuleState {
+/// Check whether a rule exists and matches
+fn check_rule(path: &str, rules: &str) -> RuleState {
     use std::fs;
 
     let mut rule_state;
@@ -36,6 +38,7 @@ pub fn check_rule(path: &str, rules: &str) -> RuleState {
     rule_state
 }
 
+/// make this application act as an askpass
 pub fn act_as_askpass_handler() -> ! {
     let a = dialog::Password::new("Created rule at /usr/lib/udev/rules.d/99-HyperHeadset.rules")
         .title("HyperHeadset")
@@ -45,7 +48,8 @@ pub fn act_as_askpass_handler() -> ! {
     std::process::exit(0)
 }
 
-pub fn update_rule(path: &str, fall_back_path: &str, rules: &str) {
+/// update the given udev rule
+fn update_rule(path: &str, fall_back_path: &str, rules: &str) {
     let status = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         Command::new("sudo")
             .arg("sh")
@@ -93,6 +97,8 @@ pub fn update_rule(path: &str, fall_back_path: &str, rules: &str) {
     }
 }
 
+/// show a message to the user this can happen via the terminal or GUI depending on how the
+/// application was launched
 fn show_message(message: &str) {
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         println!("{message}");
@@ -103,6 +109,9 @@ fn show_message(message: &str) {
     }
 }
 
+/// print the difference between the present and expected udev rules
+/// TODO: maybe this should not print directly but return a String and also not take a path but a
+/// String with the current rules
 fn print_udev_rules_diff(path: &str, expected_rules: &str) {
     use std::io::Write;
     if std::fs::metadata(path).is_err() {
@@ -150,6 +159,7 @@ fn print_udev_rules_diff(path: &str, expected_rules: &str) {
     println!("-------------------\n");
 }
 
+/// helper for creating a specific udev rule
 fn handle_udev_rule_user_interaction(
     path: &str,
     fall_back_path: &str,
@@ -181,6 +191,7 @@ fn handle_udev_rule_user_interaction(
     }
 }
 
+/// handles the udev rule user interaction by prompting the user and creating the rules if necessary
 pub fn prompt_user_for_udev_rule() {
     if matches!(std::env::var(NO_AUTO_UDEV_ENV).as_deref(), Ok("1" | "true")) {
         println!(

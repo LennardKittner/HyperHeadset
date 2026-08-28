@@ -14,19 +14,24 @@ fn escape_label(s: &str) -> String {
     s.replace('_', "__")
 }
 
+/// wrapper around the ksni tray handle
 pub struct TrayHandler {
     handle: Handle<StatusTray>,
 }
 
+/// message when no compatible device is found
 const NO_COMPATIBLE_DEVICE: &str = "No compatible device found.\nIs the dongle plugged in?\nIf you are using Linux did you\nadd the Udev rules?";
+/// message when the headset is not connected
 const HEADSET_NOT_CONNECTED: &str = "Headset is not connected";
 
 impl TrayHandler {
+    /// spawn the tray entry
     pub async fn new(tray: StatusTray) -> Result<Self, ksni::Error> {
         let handle = tray.spawn().await?;
         Ok(TrayHandler { handle })
     }
 
+    /// update the tray entry with new device properties
     pub async fn update(&self, properties: &DeviceProperties) {
         let device_properties = properties.clone();
         self.handle
@@ -45,6 +50,7 @@ impl TrayHandler {
             .await;
     }
 
+    /// clear the tray state
     pub async fn clear_state(&self) {
         self.handle
             .update(|tray| {
@@ -58,6 +64,7 @@ impl TrayHandler {
     }
 }
 
+/// contains state information required by the tray entry
 pub struct StatusTray {
     theme_name: Option<String>,
     device_properties: Option<DeviceProperties>,
@@ -71,6 +78,7 @@ pub struct StatusTray {
 }
 
 impl StatusTray {
+    /// initialize the tray with a sender via which the tray can send commands
     pub fn new(update_sender: Sender<DeviceEvent>, monochrome_icons: bool) -> Self {
         let theme_name = linicon::get_system_theme();
         StatusTray {
@@ -83,6 +91,7 @@ impl StatusTray {
         }
     }
 
+    /// construct the exit icon
     fn exit_icon(&self) -> &'static str {
         if self.monochrome_icons {
             "application-exit-symbolic"

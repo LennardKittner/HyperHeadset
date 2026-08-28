@@ -18,10 +18,13 @@ use crate::devices::Headset;
 use crate::{debug_log_error, debug_log_error_ret};
 use crate::{debug_println, CHANNEL_BUFFER_SIZE};
 
+/// path to the socket
 pub const SOCKET_PATH: &str = "/hyper_headset.sock";
 
+/// how long to wait for a missing client
 const NEW_CONNECTION_TIMEOUT: Duration = Duration::from_millis(250);
 
+/// Handles the socket and connected clients
 pub struct SocketHandler {
     command_rx: Receiver<(u64, ApplicationArguments)>,
     new_connection_rx: Receiver<(u64, Option<mpsc::Sender<String>>)>,
@@ -29,6 +32,7 @@ pub struct SocketHandler {
     request_buffer: Vec<(u64, ApplicationArguments)>,
 }
 
+/// per client run loop
 async fn handle_client(
     client_id: u64,
     new_connection_tx: Sender<(u64, Option<mpsc::Sender<String>>)>,
@@ -64,6 +68,7 @@ async fn handle_client(
 }
 
 impl SocketHandler {
+    /// create a new socket and listen for clients
     pub fn new() -> io::Result<SocketHandler> {
         let socket_path =
             std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
@@ -110,12 +115,18 @@ impl SocketHandler {
         })
     }
 
+    /// listen for new client commands
+    /// This function is safe to cancel
     pub async fn recv_client_commands(&mut self) {
         self.command_rx
             .recv_many(&mut self.request_buffer, CHANNEL_BUFFER_SIZE)
             .await;
     }
 
+    /// handles the commands relieved from `recv_client_commands`
+    /// This function is separate from the receiving function to allow safe cancellation of the
+    /// receiving function.
+    /// This function is not safe to cancel.
     pub async fn handle_client_requests(&mut self, device: &mut Headset) {
         for (client_id, arguments) in self.request_buffer.drain(..) {
             let result = match handle_arguments(true, &arguments, device) {

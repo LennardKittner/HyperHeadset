@@ -9,7 +9,10 @@ use std::{
 use crate::devices::{DeviceEvent, DeviceProperties, Headset};
 use clap::{CommandFactory, Parser};
 
+/// Whether the app should use verbose logging
 pub static VERBOSE: OnceLock<bool> = OnceLock::new();
+
+/// Keywords used in program arguments
 static KEYWORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
     let mut keywords = Vec::new();
 
@@ -210,7 +213,9 @@ pub fn prep_for_parsing(input: &str) -> Vec<String> {
         .collect::<Vec<_>>()
 }
 
-/// Handle application arguments
+/// Handle application arguments also issues commands to the headset
+/// Some arguments only make sense as launch arguments, which can be disabled using
+/// `socket_arguments`
 pub fn handle_arguments(
     socket_arguments: bool,
     arguments: &ApplicationArguments,
