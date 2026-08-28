@@ -18,6 +18,8 @@ pub mod socket;
 
 pub mod arguments;
 
+pub const CHANNEL_BUFFER_SIZE: usize = 128;
+
 #[macro_export]
 macro_rules! debug_println {
     ($($args:tt)*) => {

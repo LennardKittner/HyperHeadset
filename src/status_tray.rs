@@ -1,4 +1,4 @@
-use std::sync::mpsc::Sender;
+use tokio::sync::mpsc::Sender;
 
 use hyper_headset::devices::{format_int_value, DeviceEvent, DeviceProperties, PropertyType};
 use ksni::{
@@ -243,7 +243,7 @@ impl Tray for StatusTray {
                                     && property.data.is_some(),
                                 activate: Box::new(move |_| {
                                     if let Some(command) = (create_event)(*val) {
-                                        let _ = update_sender.send(command);
+                                        let _ = update_sender.blocking_send(command);
                                     }
                                 }),
                                 ..Default::default()
@@ -282,7 +282,7 @@ impl Tray for StatusTray {
                                 && property.data.is_some(),
                             activate: Box::new(move |_| {
                                 if let Some(command) = (create_event)(!current_value) {
-                                    let _ = update_sender.send(command);
+                                    let _ = update_sender.blocking_send(command);
                                 }
                             }),
                             ..Default::default()

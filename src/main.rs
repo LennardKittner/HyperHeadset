@@ -14,7 +14,9 @@ use hyper_headset::eq::session::EqSession;
 use hyper_headset::{
     arguments::VERBOSE,
     udev_rule::{act_as_askpass_handler, prompt_user_for_udev_rule},
+    CHANNEL_BUFFER_SIZE,
 };
+use tokio::{select, time};
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
@@ -192,7 +194,6 @@ fn main() {
 }
 
 //TODO:
-// - refresh time waiting issue fix using futures
 // - use socket if available
 // - handle eq stuff
 
@@ -204,8 +205,8 @@ async fn main() {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
     use hyper_headset::socket::SocketHandler;
     use hyper_headset::warn_eq_unavailable_once;
-    use std::sync::mpsc;
     use std::time::Duration;
+    use tokio::sync::mpsc;
 
     use hyper_headset::devices::{connect_compatible_device, DeviceEvent};
     use status_tray::{StatusTray, TrayHandler};
@@ -279,7 +280,7 @@ async fn main() {
     let refresh_interval = *matches.get_one::<u64>("refresh-interval").unwrap_or(&3);
     let refresh_interval = Duration::from_secs(refresh_interval);
 
-    let (tx, rx) = mpsc::channel();
+    let (tx, mut rx) = mpsc::channel(CHANNEL_BUFFER_SIZE);
     let tray_handler = match TrayHandler::new(StatusTray::new(tx, monochrome_icons)).await {
         Ok(tray) => tray,
         Err(e) => {
@@ -349,19 +350,32 @@ async fn main() {
                 }
             }
 
-            //TODO: handle refresh interval
-            if let Some(socket_handler) = &mut socket_handler {
-                socket_handler.handle_client_requests(&mut device, refresh_interval);
-            }
-
             // Process tray device commands
             // with the default refresh_interval the state is only actively queried every 3min
             // querying the device too frequently can lead to instability
-            let first = rx.recv_timeout(refresh_interval);
+            let mut buffer = Vec::new();
+            if let Some(socket_handler) = &mut socket_handler {
+                select! {
+                    _ = rx.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE) => {
+                    }
+                    _ = socket_handler.recv_client_commands() => {
+                    }
+                    _ = time::sleep(refresh_interval) => {
+                    }
+                }
+                socket_handler.handle_client_requests(&mut device).await;
+            } else {
+                let _ = tokio::time::timeout(
+                    refresh_interval,
+                    rx.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE),
+                )
+                .await;
+            }
+
             // Spam-selecting EQ presets queues one event per click, but only the last
             // selection matters, so defer EQ commands and only apply the latest one.
             let mut pending_eq = None;
-            for command in first.into_iter().chain(rx.try_iter()) {
+            for command in buffer {
                 if matches!(command, DeviceEvent::EqualizerPreset(_)) {
                     pending_eq = Some(command);
                     continue;

@@ -1,12 +1,14 @@
 use std::io;
-use std::sync::mpsc::Receiver;
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixListener,
-    sync::mpsc::{self, Sender},
 };
+use tokio::sync::mpsc;
+use tokio::sync::mpsc::Receiver;
+use tokio::sync::mpsc::Sender;
 
 use clap::Parser;
 
@@ -14,13 +16,51 @@ use crate::arguments::{handle_arguments, prep_for_parsing, ApplicationArguments}
 use crate::devices::Headset;
 #[cfg(not(feature = "eq-support"))]
 use crate::{debug_log_error, debug_log_error_ret};
+use crate::{debug_println, CHANNEL_BUFFER_SIZE};
 
 pub const SOCKET_PATH: &str = "/hyper_headset.sock";
+
+const NEW_CONNECTION_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub struct SocketHandler {
     command_rx: Receiver<(u64, ApplicationArguments)>,
     new_connection_rx: Receiver<(u64, Option<mpsc::Sender<String>>)>,
     clients: HashMap<u64, Sender<String>>,
+    request_buffer: Vec<(u64, ApplicationArguments)>,
+}
+
+async fn handle_client(
+    client_id: u64,
+    new_connection_tx: Sender<(u64, Option<mpsc::Sender<String>>)>,
+    command_tx: Sender<(u64, ApplicationArguments)>,
+    stream: UnixStream,
+) {
+    let (state_tx, mut state_rx) = mpsc::channel::<String>(CHANNEL_BUFFER_SIZE);
+    debug_log_error!(new_connection_tx.send((client_id, Some(state_tx))).await);
+
+    let Ok(mut writer) = debug_log_error_ret!(stream.try_clone()) else {
+        return;
+    };
+    let reader = BufReader::new(stream);
+    for line in reader.lines() {
+        let Ok(line) = line else {
+            continue;
+        };
+        let args = match ApplicationArguments::try_parse_from(prep_for_parsing(&line)) {
+            Ok(args) => args,
+            // --version is handled through the error
+            Err(err) => {
+                debug_log_error!(writer.write_all(err.to_string().as_bytes()));
+                continue;
+            }
+        };
+        debug_log_error!(command_tx.send((client_id, args)).await);
+        let Some(respone) = state_rx.recv().await else {
+            return;
+        };
+        debug_log_error!(writer.write_all(format!("{respone}\n").as_bytes()));
+    }
+    debug_log_error!(new_connection_tx.send((client_id, None)).await);
 }
 
 impl SocketHandler {
@@ -32,10 +72,12 @@ impl SocketHandler {
             std::fs::remove_file(&socket_path)?;
         }
         let socket = UnixListener::bind(socket_path)?;
+        let tokio_handle = tokio::runtime::Handle::current();
 
-        let (command_tx, command_rx) = mpsc::channel::<(u64, ApplicationArguments)>();
+        let (command_tx, command_rx) =
+            mpsc::channel::<(u64, ApplicationArguments)>(CHANNEL_BUFFER_SIZE);
         let (new_connection_tx, new_connection_rx) =
-            mpsc::channel::<(u64, Option<mpsc::Sender<String>>)>();
+            mpsc::channel::<(u64, Option<mpsc::Sender<String>>)>(CHANNEL_BUFFER_SIZE);
         std::thread::spawn(move || {
             for (client_id, stream) in socket.incoming().enumerate() {
                 let stream = match stream {
@@ -48,35 +90,14 @@ impl SocketHandler {
 
                 let new_connection_tx = new_connection_tx.clone();
                 let command_tx = command_tx.clone();
+                let tokio_handle = tokio_handle.clone();
                 std::thread::spawn(move || {
-                    let (state_tx, state_rx) = mpsc::channel::<String>();
-                    debug_log_error!(new_connection_tx.send((client_id as u64, Some(state_tx))));
-
-                    let Ok(mut writer) = debug_log_error_ret!(stream.try_clone()) else {
-                        return;
-                    };
-                    let reader = BufReader::new(stream);
-                    for line in reader.lines() {
-                        let Ok(line) = line else {
-                            continue;
-                        };
-                        let args =
-                            match ApplicationArguments::try_parse_from(prep_for_parsing(&line)) {
-                                Ok(args) => args,
-                                // --version is handled through the error
-                                Err(err) => {
-                                    debug_log_error!(writer.write_all(err.to_string().as_bytes()));
-                                    continue;
-                                }
-                            };
-                        debug_log_error!(command_tx.send((client_id as u64, args)));
-                        let response = match state_rx.recv() {
-                            Ok(response) => format!("{response}\n"),
-                            Err(err) => format!("{err:?}\n"),
-                        };
-                        debug_log_error!(writer.write_all(response.as_bytes()));
-                    }
-                    debug_log_error!(new_connection_tx.send((client_id as u64, None)));
+                    tokio_handle.block_on(handle_client(
+                        client_id as u64,
+                        new_connection_tx,
+                        command_tx,
+                        stream,
+                    ));
                 });
             }
         });
@@ -85,23 +106,36 @@ impl SocketHandler {
             command_rx,
             new_connection_rx,
             clients: HashMap::new(),
+            request_buffer: Vec::new(),
         })
     }
 
-    pub fn handle_client_requests(&mut self, device: &mut Headset, timeout: Duration) {
-        let first = self.command_rx.recv_timeout(timeout);
-        for (client_id, arguments) in first.into_iter().chain(self.command_rx.try_iter()) {
+    pub async fn recv_client_commands(&mut self) {
+        self.command_rx
+            .recv_many(&mut self.request_buffer, CHANNEL_BUFFER_SIZE)
+            .await;
+    }
+
+    pub async fn handle_client_requests(&mut self, device: &mut Headset) {
+        for (client_id, arguments) in self.request_buffer.drain(..) {
             let result = match handle_arguments(true, &arguments, device) {
                 Ok(result) => result,
                 Err(err) => format!("Err({err})"),
             };
             if !self.clients.contains_key(&client_id) {
-                let first = self
-                    .new_connection_rx
-                    .recv_timeout(Duration::from_millis(500));
-                for (client_id, sender) in
-                    first.into_iter().chain(self.new_connection_rx.try_iter())
+                let mut buffer = Vec::new();
+                if tokio::time::timeout(
+                    NEW_CONNECTION_TIMEOUT,
+                    self.new_connection_rx
+                        .recv_many(&mut buffer, CHANNEL_BUFFER_SIZE),
+                )
+                .await
+                .is_err()
                 {
+                    debug_println!("Client {client_id} not found");
+                    continue;
+                }
+                for (client_id, sender) in buffer {
                     match sender {
                         Some(sender) => self.clients.insert(client_id, sender),
                         None => self.clients.remove(&client_id),
@@ -109,7 +143,7 @@ impl SocketHandler {
                 }
             }
             if let Some(client) = self.clients.get(&client_id) {
-                debug_log_error!(client.send(result));
+                debug_log_error!(client.send(result).await);
             }
         }
     }

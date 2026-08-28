@@ -25,6 +25,7 @@ fn run_socket_loop(previous_device: Headset, refresh_interval: Duration) -> io::
     let mut eq = EqSession::new();
 
     let mut socket_handler = SocketHandler::new()?;
+    let tokio_handle = tokio::runtime::Handle::current();
 
     let mut device = previous_device;
     loop {
@@ -43,7 +44,12 @@ fn run_socket_loop(previous_device: Headset, refresh_interval: Duration) -> io::
                 }
             };
 
-            socket_handler.handle_client_requests(&mut device, refresh_interval);
+            //It is unnecessary to make this function async
+            let _ = tokio_handle.block_on(tokio::time::timeout(
+                refresh_interval,
+                socket_handler.recv_client_commands(),
+            ));
+            tokio_handle.block_on(socket_handler.handle_client_requests(&mut device));
 
             // Per-tick EQ session work: pick up watcher changes, sync
             // active preset on reconnect.

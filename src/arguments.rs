@@ -258,7 +258,8 @@ pub fn handle_arguments(
     }
     #[cfg(target_os = "linux")]
     if socket_arguments && arguments.refresh_interval.is_some() {
-        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
+        //TODO: handle and differentiate between default and actually set
+        // return Err("Invalid argument refresh_interval has to be set at launch".to_string());
     }
     if arguments.help {
         return Ok(create_command_for_headset(device)
