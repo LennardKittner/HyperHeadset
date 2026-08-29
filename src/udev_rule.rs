@@ -99,30 +99,32 @@ fn update_rule(path: &str, fall_back_path: &str, rules: &str) {
 }
 
 /// print the difference between the present and expected udev rules
-fn print_udev_rules_diff(current_rules: &str, expected_rules: &str) {
+fn udev_rules_diff(current_rules: &str, expected_rules: &str) -> String {
     let diff = TextDiff::from_lines(current_rules, expected_rules);
     let diff_text = diff
         .unified_diff()
         .context_radius(3)
         .header("current rules", "expected rules")
         .to_string();
+    let mut output = String::new();
 
     for line in diff_text.lines() {
-        if line.starts_with("---") {
-            println!("\x1b[31m{}\x1b[0m", line); // Red
+        output.push_str(&if line.starts_with("---") {
+            format!("\x1b[31m{line}\x1b[0m\n") // Red
         } else if line.starts_with("+++") {
-            println!("\x1b[32m{}\x1b[0m", line); // Green
+            format!("\x1b[32m{line}\x1b[0m\n") // Green
         } else if line.starts_with('-') {
-            println!("\x1b[31m{}\x1b[0m", line); // Red
+            format!("\x1b[31m{line}\x1b[0m\n") // Red
         } else if line.starts_with('+') {
-            println!("\x1b[32m{}\x1b[0m", line); // Green
+            format!("\x1b[32m{line}\x1b[0m\n") // Green
         } else if line.starts_with("@@") {
-            println!("\x1b[36m{}\x1b[0m", line); // Cyan
+            format!("\x1b[36m{line}\x1b[0m\n") // Cyan
         } else {
-            println!("{}", line);
-        }
+            format!("{line}\n")
+        });
     }
-    println!("-------------------\n");
+    output.push_str("-------------------\n");
+    output
 }
 
 /// helper for creating a specific udev rule
@@ -134,7 +136,7 @@ fn handle_udev_rule_user_interaction(
 ) {
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         if let Ok(current_rules) = fs::read_to_string(path) {
-            print_udev_rules_diff(&current_rules, UDEV_RULES);
+            println!("{}", udev_rules_diff(&current_rules, UDEV_RULES));
         }
         print!("{ask_message} (y/N): ");
         io::Write::flush(&mut io::stdout()).unwrap();
