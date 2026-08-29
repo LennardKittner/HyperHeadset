@@ -73,6 +73,8 @@ impl SocketHandler {
         let socket_path =
             std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
 
+        println!("Starting socket at {socket_path}");
+
         if std::fs::metadata(&socket_path).is_ok() {
             std::fs::remove_file(&socket_path)?;
         }

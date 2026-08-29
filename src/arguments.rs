@@ -102,14 +102,12 @@ pub struct ApplicationArguments {
     )]
     pub activate_noise_gate: Option<bool>,
 
-    #[cfg(target_os = "linux")]
     #[arg(
         long,
         alias = "refresh_interval",
         value_parser = clap::value_parser!(u64),
-        help = "Set the refresh interval (in seconds) only used when the app does more than one query e.g. when providing a socket",
-        requires = "socket",
-        default_value = "3",
+        help = "Set the refresh interval (in seconds) only used when the app runs in server mode. The default is 3 seconds.",
+        requires = "server",
     )]
     pub refresh_interval: Option<u64>,
 
@@ -149,9 +147,8 @@ pub struct ApplicationArguments {
     #[arg(long, action = clap::ArgAction::SetTrue, help = "Use JSON output. Time is in seconds.")]
     pub json: bool,
 
-    #[cfg(target_os = "linux")]
-    #[arg(long, action = clap::ArgAction::SetTrue, help = "Using this flag will keep the program alive and start a socket for IPC")]
-    pub socket: bool,
+    #[arg(long, action = clap::ArgAction::SetTrue, help = "Keep the application running and accept commands from stdin and, on Linux, via a Unix socket.")]
+    pub server: bool,
 
     #[cfg(feature = "eq-editor")]
     #[arg(
@@ -215,9 +212,9 @@ pub fn prep_for_parsing(input: &str) -> Vec<String> {
 
 /// Handle application arguments also issues commands to the headset
 /// Some arguments only make sense as launch arguments, which can be disabled using
-/// `socket_arguments`
+/// `server_arguments`
 pub fn handle_arguments(
-    socket_arguments: bool,
+    server_arguments: bool,
     arguments: &ApplicationArguments,
     device: &mut Headset,
 ) -> Result<String, String> {
@@ -254,17 +251,14 @@ pub fn handle_arguments(
         device.try_apply(command)?;
     }
 
-    if socket_arguments && arguments.verbose {
+    if server_arguments && arguments.verbose {
         return Err("Invalid argument \"verbose\"".to_string());
     }
-    #[cfg(target_os = "linux")]
-    if socket_arguments && arguments.socket {
-        return Err("Invalid argument \"socket\"".to_string());
+    if server_arguments && arguments.server {
+        return Err("Invalid argument \"server\"".to_string());
     }
-    #[cfg(target_os = "linux")]
-    if socket_arguments && arguments.refresh_interval.is_some() {
-        //TODO: handle and differentiate between default and actually set
-        // return Err("Invalid argument refresh_interval has to be set at launch".to_string());
+    if server_arguments && arguments.refresh_interval.is_some() {
+        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
     }
     if arguments.help {
         return Ok(create_command_for_headset(device)

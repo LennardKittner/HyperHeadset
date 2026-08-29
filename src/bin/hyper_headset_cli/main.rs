@@ -1,20 +1,19 @@
 #[cfg(feature = "eq-editor")]
 mod eq_editor;
 
-#[cfg(target_os = "linux")]
 use std::io;
 use std::time::Duration;
 
 use clap::Parser;
-#[cfg(target_os = "linux")]
+use hyper_headset::arguments::prep_for_parsing;
 use hyper_headset::devices::Headset;
 use hyper_headset::{
     arguments::{create_command_for_headset, handle_arguments, ApplicationArguments, VERBOSE},
     devices::connect_compatible_device,
 };
+use tokio::io::{AsyncBufReadExt, BufReader};
 
-#[cfg(target_os = "linux")]
-fn run_socket_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
+async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
     use hyper_headset::socket::SocketHandler;
     use hyper_headset::warn_eq_unavailable_once;
     use std::time::Duration;
@@ -24,8 +23,9 @@ fn run_socket_loop(previous_device: Headset, refresh_interval: Duration) -> io::
     #[cfg(feature = "eq-support")]
     let mut eq = EqSession::new();
 
+    #[cfg(target_os = "linux")]
     let mut socket_handler = SocketHandler::new()?;
-    let tokio_handle = tokio::runtime::Handle::current();
+    let mut std_in_reader = BufReader::new(tokio::io::stdin());
 
     let mut device = previous_device;
     loop {
@@ -44,12 +44,45 @@ fn run_socket_loop(previous_device: Headset, refresh_interval: Duration) -> io::
                 }
             };
 
-            //It is unnecessary to make this function async
-            let _ = tokio_handle.block_on(tokio::time::timeout(
-                refresh_interval,
-                socket_handler.recv_client_commands(),
-            ));
-            tokio_handle.block_on(socket_handler.handle_client_requests(&mut device));
+            let mut std_in_buffer = String::new();
+            let mut received_std_in = false;
+            #[cfg(target_os = "linux")]
+            {
+                use tokio::{select, time};
+
+                select! {
+                _ = socket_handler.recv_client_commands() => {},
+                _ = std_in_reader.read_line(&mut std_in_buffer) => {
+                    received_std_in = true;
+                },
+                _ = time::sleep(refresh_interval) => {},
+                }
+                socket_handler.handle_client_requests(&mut device).await;
+            }
+
+            #[cfg(not(target_os = "linux"))]
+            debug_log_error!(
+                tokio::time::timeout(
+                    refresh_interval,
+                    std_in_reader.read_line(&mut std_in_buffer),
+                )
+                .await
+            );
+            if received_std_in {
+                let arguments =
+                    match ApplicationArguments::try_parse_from(prep_for_parsing(&std_in_buffer)) {
+                        Ok(args) => args,
+                        Err(err) => {
+                            println!("{err}");
+                            continue;
+                        }
+                    };
+                let result = match handle_arguments(true, &arguments, &mut device) {
+                    Ok(result) => result,
+                    Err(err) => format!("Err({err})"),
+                };
+                println!("{result}");
+            }
 
             // Per-tick EQ session work: pick up watcher changes, sync
             // active preset on reconnect.
@@ -204,7 +237,6 @@ fn parse_eq_pair(s: &str) -> Result<(u8, f32), String> {
     Ok((band_index, db_value))
 }
 
-//TODO: enable stdin instead of socket
 fn main() {
     #[cfg(target_os = "linux")]
     {
@@ -441,13 +473,20 @@ fn main() {
     if args.json {
         println!("{}", props.to_json());
     }
-    #[cfg(target_os = "linux")]
-    if args.socket {
-        if let Err(e) = run_socket_loop(
+    if args.server {
+        let runtime = match tokio::runtime::Runtime::new() {
+            Ok(runtime) => runtime,
+            Err(err) => {
+                eprintln!("Error while setting up server: {err}");
+                return;
+            }
+        };
+        if let Err(e) = runtime.block_on(run_server_loop(
             device,
             Duration::from_secs(args.refresh_interval.unwrap_or(3)),
-        ) {
-            eprintln!("Error while setting up socket: {e}");
+        )) {
+            eprintln!("Error while setting up server: {e}");
+            return;
         }
     }
     if !args.json {
