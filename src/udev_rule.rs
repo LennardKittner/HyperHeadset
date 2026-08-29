@@ -1,6 +1,7 @@
-use std::{io, process::Command, time::Duration};
+use std::{fs, io, process::Command, time::Duration};
 
 use dialog::{Choice, DialogBox};
+use similar::TextDiff;
 
 use crate::{debug_println, show_message};
 
@@ -98,37 +99,14 @@ fn update_rule(path: &str, fall_back_path: &str, rules: &str) {
 }
 
 /// print the difference between the present and expected udev rules
-/// TODO: maybe this should not print directly but return a String and also not take a path but a
-/// String with the current rules
-fn print_udev_rules_diff(path: &str, expected_rules: &str) {
-    use std::io::Write;
-    if std::fs::metadata(path).is_err() {
-        return;
-    }
+fn print_udev_rules_diff(current_rules: &str, expected_rules: &str) {
+    let diff = TextDiff::from_lines(current_rules, expected_rules);
+    let diff_text = diff
+        .unified_diff()
+        .context_radius(3)
+        .header("current rules", "expected rules")
+        .to_string();
 
-    let mut child = match Command::new("diff")
-        .arg("-u")
-        .arg(path)
-        .arg("-")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => return,
-    };
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(expected_rules.as_bytes());
-    }
-
-    let output = match child.wait_with_output() {
-        Ok(o) => o,
-        Err(_) => return,
-    };
-
-    let diff_text = String::from_utf8_lossy(&output.stdout);
-    println!("\n--- Diff for {} ---", path);
     for line in diff_text.lines() {
         if line.starts_with("---") {
             println!("\x1b[31m{}\x1b[0m", line); // Red
@@ -155,7 +133,9 @@ fn handle_udev_rule_user_interaction(
     decline_message: &str,
 ) {
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        print_udev_rules_diff(path, UDEV_RULES);
+        if let Ok(current_rules) = fs::read_to_string(path) {
+            print_udev_rules_diff(&current_rules, UDEV_RULES);
+        }
         print!("{ask_message} (y/N): ");
         io::Write::flush(&mut io::stdout()).unwrap();
         let mut input = String::new();
