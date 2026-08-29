@@ -2,7 +2,7 @@ use std::{io, process::Command, time::Duration};
 
 use dialog::{Choice, DialogBox};
 
-use crate::debug_println;
+use crate::{debug_println, show_message};
 
 pub const UDEV_RULE_PATH_SYSTEM: &str = "/etc/udev/rules.d/99-HyperHeadset.rules";
 pub const UDEV_RULE_PATH_USER: &str = "/usr/lib/udev/rules.d/99-HyperHeadset.rules";
@@ -94,18 +94,6 @@ fn update_rule(path: &str, fall_back_path: &str, rules: &str) {
         Err(e) => {
             show_message(&format!("Failed to create rule at {path}: {}\nYour headset may not be recognized without the correct udev rules.", e));
         }
-    }
-}
-
-/// show a message to the user this can happen via the terminal or GUI depending on how the
-/// application was launched
-fn show_message(message: &str) {
-    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        println!("{message}");
-    } else {
-        let _ = dialog::Message::new(message.to_string())
-            .title("HyperHeadset")
-            .show();
     }
 }
 

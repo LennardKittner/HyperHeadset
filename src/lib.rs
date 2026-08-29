@@ -1,5 +1,7 @@
 // #![warn(missing_docs)]
 
+use dialog::DialogBox;
+
 pub mod devices;
 #[cfg(feature = "eq-support")]
 pub mod eq;
@@ -59,6 +61,18 @@ macro_rules! debug_log_error {
     ($err:expr) => {{
         let _ = $crate::debug_log_error_ret!($err);
     }};
+}
+
+/// show a message to the user this can happen via the terminal or GUI depending on how the
+/// application was launched
+fn show_message(message: &str) {
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        println!("{message}");
+    } else {
+        let _ = dialog::Message::new(message.to_string())
+            .title("HyperHeadset")
+            .show();
+    }
 }
 
 #[cfg(feature = "eq-editor")]

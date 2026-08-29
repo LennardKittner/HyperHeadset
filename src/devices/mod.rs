@@ -14,6 +14,7 @@ use crate::{
         cloud_ii_wireless_dts::CloudIIWirelessDTS, cloud_iii_s_wireless::CloudIIISWireless,
         cloud_iii_wireless::CloudIIIWireless,
     },
+    show_message,
 };
 use hidapi::{HidApi, HidDevice, HidError};
 use std::{
@@ -396,11 +397,9 @@ impl DeviceState {
                     })
                     .collect::<Vec<String>>()
                     .join(",\n");
-                //TODO: show as message in tray app
-                eprintln!(
-                    "Found the following HyperX device{}: [\n{}\n]\nHowever, either {} not supported or the product ID is not yet known.",
-                    if potential_devices.len() > 1 { "s" } else { "" }, names, if potential_devices.len() > 1 { "they are" } else { "it is" }
-                );
+                static SHOW_WARNING: std::sync::Once = std::sync::Once::new();
+                SHOW_WARNING.call_once(|| {show_message(&format!("Found the following HyperX device{}: [\n{}\n]\nHowever, either {} not supported or the product ID is not yet known.",
+                    if potential_devices.len() > 1 { "s" } else { "" }, names, if potential_devices.len() > 1 { "they are" } else { "it is" }))});
             }
             error?;
             return Err(DeviceError::NoDeviceFound());
