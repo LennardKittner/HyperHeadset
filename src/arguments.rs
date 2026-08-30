@@ -247,8 +247,14 @@ pub fn handle_arguments(
         commands.push(DeviceEvent::NoiseGateActive(activate));
     }
 
+    let commands_issued = !commands.is_empty();
     for command in commands {
         device.try_apply(command)?;
+    }
+
+    if commands_issued {
+        device.passive_refresh_state().map_err(|e| e.to_string())?;
+        device.active_refresh_state().map_err(|e| e.to_string())?;
     }
 
     if server_arguments && arguments.verbose {
