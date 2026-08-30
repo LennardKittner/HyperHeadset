@@ -252,7 +252,10 @@ impl Tray for StatusTray {
                                     && property.data.is_some(),
                                 activate: Box::new(move |_| {
                                     if let Some(command) = (create_event)(*val) {
-                                        let _ = update_sender.blocking_send(command);
+                                        let update_sender = update_sender.clone();
+                                        tokio::spawn(async move {
+                                            let _ = update_sender.send(command).await;
+                                        });
                                     }
                                 }),
                                 ..Default::default()
@@ -291,7 +294,10 @@ impl Tray for StatusTray {
                                 && property.data.is_some(),
                             activate: Box::new(move |_| {
                                 if let Some(command) = (create_event)(!current_value) {
-                                    let _ = update_sender.blocking_send(command);
+                                    let update_sender = update_sender.clone();
+                                    tokio::spawn(async move {
+                                        let _ = update_sender.send(command).await;
+                                    });
                                 }
                             }),
                             ..Default::default()
