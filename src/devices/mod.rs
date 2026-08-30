@@ -6,6 +6,8 @@ pub mod cloud_ii_wireless_dts;
 pub mod cloud_iii_s_wireless;
 pub mod cloud_iii_wireless;
 
+#[cfg(target_os = "linux")]
+use crate::socket::SocketClient;
 use crate::{
     debug_println,
     devices::{
@@ -22,11 +24,12 @@ use serde_with::skip_serializing_none;
 use std::{
     collections::HashSet,
     fmt::{Debug, Display},
+    io,
     time::Duration,
 };
 use thistermination::TerminationFull;
 
-const PASSIVE_REFRESH_TIME_OUT: Duration = Duration::from_secs(2);
+const PASSIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(100);
 
 pub fn format_int_value(value: u8, suffix: &str) -> String {
     if value == 0 && suffix == "min" {
@@ -92,6 +95,8 @@ pub enum Headset {
     Hid(Box<dyn Device>),
     #[cfg(target_os = "linux")]
     Bluetooth(crate::bluetooth::BluetoothHeadset),
+    #[cfg(target_os = "linux")]
+    SocketClient(SocketClient),
 }
 
 impl Headset {
@@ -104,6 +109,8 @@ impl Headset {
             Headset::Hid(device) => Some(device),
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(_) => None,
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(_) => None,
         }
     }
 
@@ -112,6 +119,8 @@ impl Headset {
             Headset::Hid(device) => device.get_device_state().device_properties.clone(),
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(bt) => bt.device_properties(),
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(socket_client) => socket_client.get_device_properties(),
         }
     }
 
@@ -120,6 +129,8 @@ impl Headset {
             Headset::Hid(device) => device.active_refresh_state(),
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(bt) => bt.refresh(),
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(socket_client) => Ok(socket_client.refresh()?),
         }
     }
 
@@ -128,6 +139,8 @@ impl Headset {
             Headset::Hid(device) => device.passive_refresh_state(),
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(bt) => bt.refresh(),
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(socket_client) => Ok(socket_client.refresh()?),
         }
     }
 
@@ -136,6 +149,8 @@ impl Headset {
             Headset::Hid(device) => device.allow_passive_refresh(),
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(_) => false,
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(_) => true,
         }
     }
 
@@ -146,6 +161,8 @@ impl Headset {
             Headset::Bluetooth(_) => {
                 Err("This setting cannot be changed over Bluetooth".to_string())
             }
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(socket_client) => socket_client.try_apply(command),
         }
     }
 
@@ -154,13 +171,21 @@ impl Headset {
             Headset::Hid(device) => device.skip_refresh_after_eq_write(),
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(_) => false,
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(_) => false,
         }
     }
 }
 
 /// Connect to a compatible headset: a USB HID dongle if present, otherwise
 /// (on Linux) fall back to a Bluetooth-connected HyperX headset.
-pub fn connect_compatible_device() -> Result<Headset, DeviceError> {
+pub fn connect_compatible_device(no_socket: bool) -> Result<Headset, DeviceError> {
+    #[cfg(target_os = "linux")]
+    if !no_socket {
+        if let Ok(socket_client) = SocketClient::new() {
+            return Ok(Headset::SocketClient(socket_client));
+        }
+    }
     match connect_hid_device() {
         Ok(device) => Ok(Headset::Hid(device)),
         Err(error) => {
@@ -824,6 +849,8 @@ impl DeviceProperties {
 pub enum DeviceError {
     #[termination(msg("{0:?}"))]
     HidError(#[from] HidError),
+    #[termination(msg("{0:?}"))]
+    IoError(#[from] io::Error),
     #[termination(msg("No device found."))]
     NoDeviceFound(),
     #[termination(msg("No response. Is the headset turned on?"))]
@@ -852,6 +879,35 @@ pub enum DeviceEvent {
     RequireSIRKReset(bool),
     NoiseGateActive(bool),
     EqualizerPreset(String),
+}
+
+impl Display for DeviceEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                DeviceEvent::BatterLevel(v) => format!("battery_level {}", v),
+                DeviceEvent::Muted(v) => format!("mute {}", v),
+                DeviceEvent::MicConnected(v) => format!("mic_connected {}", v),
+                DeviceEvent::Charging(charging_status) => format!("charging {}", charging_status),
+                DeviceEvent::AutomaticShutdownAfter(duration) => {
+                    format!("automatic_shutdown {}", duration.as_secs() / 60)
+                }
+                DeviceEvent::PairingInfo(v) => format!("pairing_info {}", v),
+                DeviceEvent::ProductColor(color) => format!("product_color {}", color),
+                DeviceEvent::SideToneOn(v) => format!("enable_side_tone {}", v),
+                DeviceEvent::SideToneVolume(v) => format!("side_tone_volume {}", v),
+                DeviceEvent::VoicePrompt(v) => format!("enable_voice_prompt {}", v),
+                DeviceEvent::WirelessConnected(v) => format!("wireless_connected {}", v),
+                DeviceEvent::SurroundSound(v) => format!("surround_sound {}", v),
+                DeviceEvent::Silent(v) => format!("mute_playback {}", v),
+                DeviceEvent::RequireSIRKReset(v) => format!("require_sirk_reset {}", v),
+                DeviceEvent::NoiseGateActive(v) => format!("activate_noise_gate {}", v),
+                DeviceEvent::EqualizerPreset(v) => format!("eq_profile {}", v),
+            }
+        )
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]

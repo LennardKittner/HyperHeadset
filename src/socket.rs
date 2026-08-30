@@ -13,7 +13,7 @@ use tokio::sync::mpsc::Sender;
 use clap::Parser;
 
 use crate::arguments::{handle_arguments, prep_for_parsing, ApplicationArguments};
-use crate::devices::Headset;
+use crate::devices::{DeviceEvent, DeviceProperties, Headset};
 #[cfg(not(feature = "eq-support"))]
 use crate::{debug_log_error, debug_log_error_ret};
 use crate::{debug_println, CHANNEL_BUFFER_SIZE};
@@ -24,6 +24,73 @@ pub const SOCKET_PATH: &str = "/hyper_headset.sock";
 /// how long to wait for a missing client
 const NEW_CONNECTION_TIMEOUT: Duration = Duration::from_millis(250);
 
+/// Lets the application interface with the server as a client
+pub struct SocketClient {
+    cached_state: DeviceProperties,
+    socket: UnixStream,
+}
+
+impl SocketClient {
+    /// get device state from server
+    fn get_state(socket: &mut UnixStream) -> io::Result<DeviceProperties> {
+        socket.write_all("json\n".as_bytes())?;
+        let mut reader = BufReader::new(socket);
+        let mut buffer = Vec::new();
+        reader.read_until(0, &mut buffer)?;
+        if buffer.last() == Some(&0) {
+            buffer.pop();
+        }
+        let trimmed = buffer.as_slice().trim_ascii_end();
+        match serde_json::from_slice(trimmed) {
+            Ok(state) => Ok(state),
+            Err(err) => Err(io::Error::new(io::ErrorKind::InvalidData, err)),
+        }
+    }
+
+    /// create a new client and connect to the server
+    pub fn new() -> io::Result<SocketClient> {
+        let socket_path =
+            std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
+        let mut socket = UnixStream::connect(socket_path)?;
+        let cached_state = SocketClient::get_state(&mut socket)?;
+
+        Ok(SocketClient {
+            cached_state,
+            socket,
+        })
+    }
+
+    /// get the cached device properties
+    pub fn get_device_properties(&self) -> DeviceProperties {
+        self.cached_state.clone()
+    }
+
+    /// refresh the device properties
+    pub fn refresh(&mut self) -> io::Result<()> {
+        self.cached_state = SocketClient::get_state(&mut self.socket)?;
+        Ok(())
+    }
+
+    /// send a command to the server
+    pub fn try_apply(&mut self, command: DeviceEvent) -> Result<(), String> {
+        self.socket
+            .write_all(format!("{command}\n").as_bytes())
+            .map_err(|err| err.to_string())?;
+        let mut reader = BufReader::new(&self.socket);
+        let mut buffer = Vec::new();
+        let _ = reader
+            .read_until(0, &mut buffer)
+            .map_err(|err| err.to_string());
+        let response = String::from_utf8(buffer.to_vec()).map_err(|err| err.to_string())?;
+
+        if response.trim() == "Ok" {
+            Ok(())
+        } else {
+            Err(response)
+        }
+    }
+}
+
 /// Handles the socket and connected clients
 pub struct SocketHandler {
     command_rx: Receiver<(u64, ApplicationArguments)>,
@@ -32,7 +99,7 @@ pub struct SocketHandler {
     request_buffer: Vec<(u64, ApplicationArguments)>,
 }
 
-/// per client run loop
+/// Per client run loop (server side)
 async fn handle_client(
     client_id: u64,
     new_connection_tx: Sender<(u64, Option<mpsc::Sender<String>>)>,
@@ -62,12 +129,19 @@ async fn handle_client(
         let Some(respone) = state_rx.recv().await else {
             return;
         };
-        debug_log_error!(writer.write_all(format!("{respone}\n").as_bytes()));
+        debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()));
     }
     debug_log_error!(new_connection_tx.send((client_id, None)).await);
 }
 
 impl SocketHandler {
+    /// checks if the socket already present and a server is listening
+    pub fn socket_present() -> bool {
+        let socket_path =
+            std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
+        UnixStream::connect(socket_path).is_ok()
+    }
+
     /// create a new socket and listen for clients
     pub fn new() -> io::Result<SocketHandler> {
         let socket_path =

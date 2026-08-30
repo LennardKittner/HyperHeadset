@@ -194,7 +194,6 @@ fn main() {
 }
 
 //TODO:
-// - use socket if available
 // - handle eq stuff
 
 #[cfg(target_os = "linux")]
@@ -292,7 +291,7 @@ async fn main() {
     #[cfg(feature = "eq-support")]
     let mut eq = EqSession::new();
 
-    let mut socket_handler = if allow_socket {
+    let mut socket_handler = if allow_socket && !SocketHandler::socket_present() {
         Some(match SocketHandler::new() {
             Ok(handler) => handler,
             Err(err) => {
@@ -307,7 +306,7 @@ async fn main() {
     loop {
         // (Re-)connect to device
         let mut device = loop {
-            match connect_compatible_device() {
+            match connect_compatible_device(socket_handler.is_some()) {
                 Ok(d) => break d,
                 Err(e) => {
                     tray_handler.clear_state().await;

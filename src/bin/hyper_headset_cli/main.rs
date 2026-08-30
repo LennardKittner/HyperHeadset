@@ -24,7 +24,11 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
     let mut eq = EqSession::new();
 
     #[cfg(target_os = "linux")]
-    let mut socket_handler = SocketHandler::new()?;
+    let mut socket_handler = if !SocketHandler::socket_present() {
+        Some(SocketHandler::new()?)
+    } else {
+        None
+    };
     let mut std_in_reader = BufReader::new(tokio::io::stdin());
 
     let mut device = previous_device;
@@ -47,7 +51,7 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
             let mut std_in_buffer = String::new();
             let mut received_std_in = false;
             #[cfg(target_os = "linux")]
-            {
+            if let Some(socket_handler) = &mut socket_handler {
                 use tokio::{select, time};
 
                 select! {
@@ -99,7 +103,7 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
 
         // (Re-)connect to device
         device = loop {
-            match connect_compatible_device() {
+            match connect_compatible_device(socket_handler.is_some()) {
                 Ok(d) => break d,
                 Err(e) => {
                     eprintln!("Connecting failed with error: {e}");
@@ -260,7 +264,7 @@ fn main() {
 
     let _ = VERBOSE.set(args.verbose);
 
-    let device = connect_compatible_device();
+    let device = connect_compatible_device(false);
 
     let mut device = match device {
         Ok(device) => device,
@@ -435,21 +439,6 @@ fn main() {
     //         std::process::exit(1);
     //     }
     // }
-
-    std::thread::sleep(Duration::from_secs_f64(0.5));
-
-    // setting an option may cause a response form the headset
-    if device.allow_passive_refresh() {
-        if let Err(error) = device.passive_refresh_state() {
-            eprintln!("{error}");
-            std::process::exit(1);
-        };
-    }
-
-    if let Err(error) = device.active_refresh_state() {
-        eprintln!("{error}");
-        std::process::exit(1);
-    };
 
     let props = device.device_properties();
 
