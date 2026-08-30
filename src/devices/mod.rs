@@ -17,6 +17,8 @@ use crate::{
     show_message,
 };
 use hidapi::{HidApi, HidDevice, HidError};
+use serde::{Deserialize, Serialize};
+use serde_with::skip_serializing_none;
 use std::{
     collections::HashSet,
     fmt::{Debug, Display},
@@ -288,7 +290,8 @@ pub struct DeviceState {
     pub active_refresh_attempted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceProperties {
     pub product_id: u16,
     pub vendor_id: u16,
@@ -726,34 +729,7 @@ impl DeviceProperties {
     }
 
     pub fn to_json(&self) -> String {
-        let mut headset_info_json = "{\n  ".to_string();
-
-        let json_properties: Vec<String> = self
-            .get_properties()
-            .iter()
-            .filter_map(|property| match property {
-                PropertyDescriptorWrapper::Int(property_descriptor, _items) => property_descriptor
-                    .data
-                    .map(|data| format!("\"{}\": {}", property_descriptor.name, data)),
-                PropertyDescriptorWrapper::Bool(property_descriptor) => property_descriptor
-                    .data
-                    .map(|data| format!("\"{}\": {}", property_descriptor.name, data)),
-                PropertyDescriptorWrapper::String(property_descriptor) => property_descriptor
-                    .data
-                    .as_ref()
-                    .map(|data| format!("\"{}\": \"{}\"", property_descriptor.name, data)),
-                #[cfg(feature = "eq-support")]
-                PropertyDescriptorWrapper::SelectEQ { descriptor, .. } => descriptor
-                    .data
-                    .as_ref()
-                    .map(|data| format!("\"{}\": \"{}\"", descriptor.name, data)),
-            })
-            .collect();
-
-        headset_info_json += &json_properties.join(",\n  ");
-
-        headset_info_json += "\n}";
-        headset_info_json
+        serde_json::to_string_pretty(&self).unwrap_or("Serialization failed".to_string())
     }
 
     pub fn to_string_with_padding(&self, padding: usize) -> String {
@@ -878,7 +854,7 @@ pub enum DeviceEvent {
     EqualizerPreset(String),
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Color {
     BlackBlack,
     WhiteWhite,
@@ -912,7 +888,7 @@ impl From<u8> for Color {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChargingStatus {
     NotCharging,
     Charging,
