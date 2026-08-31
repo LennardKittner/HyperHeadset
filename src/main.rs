@@ -101,6 +101,8 @@ fn main() {
         loop {
             // (Re-)connect to device
             let mut device = loop {
+                use hyper_headset::DELAY_BETWEEN_RECONNECT_ATTEMPS;
+
                 match connect_compatible_device() {
                     Ok(d) => break d,
                     Err(e) => {
@@ -108,7 +110,7 @@ fn main() {
                         eprintln!("Connecting failed with error: {e}")
                     }
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(Duration::from_secs(DELAY_BETWEEN_RECONNECT_ATTEMPS));
             };
 
             #[cfg(feature = "eq-support")]
@@ -157,7 +159,7 @@ fn main() {
                         continue;
                     }
                     let _ = device.try_apply(command);
-                    std::thread::sleep(hyper_headset::devices::RESPONSE_DELAY);
+                    let _ = device.passive_refresh_state();
                     let _ = device.active_refresh_state();
                 }
                 if let Some(command) = pending_eq {
@@ -166,7 +168,6 @@ fn main() {
                     // refresh also polls unrelated properties — only skip it for devices
                     // confirmed to gain nothing from it (see skip_refresh_after_eq_write).
                     if !device.skip_refresh_after_eq_write() {
-                        std::thread::sleep(hyper_headset::devices::RESPONSE_DELAY);
                         let _ = device.active_refresh_state();
                     }
                 }
@@ -222,6 +223,9 @@ async fn main() {
 
     let allow_socket = std::env::var("NO_SOCKET").is_err();
 
+    // This is blocking, which is not good inside a tokio async function. However, it only happens
+    // once on startup and only if the rules do not exist.
+    // So making this async is not worth the effort.
     prompt_user_for_udev_rule();
     let matches = Command::new(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
@@ -292,7 +296,7 @@ async fn main() {
     let mut eq = EqSession::new();
 
     let mut socket_handler = if allow_socket && !SocketHandler::socket_present() {
-        Some(match SocketHandler::new() {
+        Some(match SocketHandler::new().await {
             Ok(handler) => handler,
             Err(err) => {
                 eprintln!("Failed to open socket with error: {err}");
@@ -306,6 +310,8 @@ async fn main() {
     loop {
         // (Re-)connect to device
         let mut device = loop {
+            use hyper_headset::DELAY_BETWEEN_RECONNECT_ATTEMPS;
+
             match connect_compatible_device(socket_handler.is_some()) {
                 Ok(d) => break d,
                 Err(e) => {
@@ -313,7 +319,7 @@ async fn main() {
                     eprintln!("Connecting failed with error: {e}");
                 }
             }
-            std::thread::sleep(Duration::from_secs(1));
+            tokio::time::sleep(DELAY_BETWEEN_RECONNECT_ATTEMPS).await;
         };
 
         #[cfg(feature = "eq-support")]
@@ -380,7 +386,7 @@ async fn main() {
                     continue;
                 }
                 let _ = device.try_apply(command);
-                std::thread::sleep(hyper_headset::devices::RESPONSE_DELAY);
+                let _ = device.passive_refresh_state();
                 let _ = device.active_refresh_state();
             }
             if let Some(command) = pending_eq {
@@ -389,7 +395,6 @@ async fn main() {
                 // refresh also polls unrelated properties — only skip it for devices
                 // confirmed to gain nothing from it (see skip_refresh_after_eq_write).
                 if !device.skip_refresh_after_eq_write() {
-                    std::thread::sleep(hyper_headset::devices::RESPONSE_DELAY);
                     let _ = device.active_refresh_state();
                 }
             }

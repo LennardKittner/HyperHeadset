@@ -30,6 +30,7 @@ use std::{
 use thistermination::TerminationFull;
 
 const PASSIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(100);
+const ACTIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(200);
 
 pub fn format_int_value(value: u8, suffix: &str) -> String {
     if value == 0 && suffix == "min" {
@@ -86,7 +87,6 @@ const DEVICE_REGISTER: &[DeviceEntry] = &[
 ];
 
 const RESPONSE_BUFFER_SIZE: usize = 256;
-pub const RESPONSE_DELAY: Duration = Duration::from_millis(50);
 
 /// A connected headset, either over USB HID (the dongle) or, as a fallback on
 /// Linux, over Bluetooth. Frontends (tray, CLI) consume this uniformly via the
@@ -114,6 +114,7 @@ impl Headset {
         }
     }
 
+    /// get the current properties
     pub fn device_properties(&self) -> DeviceProperties {
         match self {
             Headset::Hid(device) => device.get_device_state().device_properties.clone(),
@@ -124,6 +125,7 @@ impl Headset {
         }
     }
 
+    /// refresh the state by querying the headset
     pub fn active_refresh_state(&mut self) -> Result<(), DeviceError> {
         match self {
             Headset::Hid(device) => device.active_refresh_state(),
@@ -134,6 +136,7 @@ impl Headset {
         }
     }
 
+    /// refresh the state by listening for transitions form the headset
     pub fn passive_refresh_state(&mut self) -> Result<(), DeviceError> {
         match self {
             Headset::Hid(device) => device.passive_refresh_state(),
@@ -144,6 +147,7 @@ impl Headset {
         }
     }
 
+    /// whether passive refresh is allowed
     pub fn allow_passive_refresh(&mut self) -> bool {
         match self {
             Headset::Hid(device) => device.allow_passive_refresh(),
@@ -154,6 +158,8 @@ impl Headset {
         }
     }
 
+    /// try to apply a command
+    /// it my fail if the device does not support the specific command
     pub fn try_apply(&mut self, command: DeviceEvent) -> Result<(), String> {
         match self {
             Headset::Hid(device) => device.try_apply(command),
@@ -166,6 +172,7 @@ impl Headset {
         }
     }
 
+    /// whether to refresh after and equalizer write
     pub fn skip_refresh_after_eq_write(&self) -> bool {
         match self {
             Headset::Hid(device) => device.skip_refresh_after_eq_write(),
@@ -282,9 +289,7 @@ fn connect_hid_device() -> Result<Box<dyn Device>, DeviceError> {
                 debug_println!("Failed to open: {_e:?}");
                 continue;
             } else {
-                std::thread::sleep(RESPONSE_DELAY);
-
-                if let Some(events) = test_device.wait_for_updates(Duration::from_secs(1)) {
+                if let Some(events) = test_device.wait_for_updates(ACTIVE_REFRESH_TIME_OUT) {
                     for _event in events {
                         debug_println!("got response {_event:?}");
                     }
@@ -1192,8 +1197,7 @@ pub trait Device {
             self.prepare_write();
             debug_println!("Write packet: {packet:?}");
             self.write_hid_report(&packet)?;
-            std::thread::sleep(RESPONSE_DELAY);
-            if let Some(events) = self.wait_for_updates(Duration::from_secs(1)) {
+            if let Some(events) = self.wait_for_updates(ACTIVE_REFRESH_TIME_OUT) {
                 for event in events {
                     self.get_device_state_mut().update_self_with_event(&event);
                 }
@@ -1241,8 +1245,7 @@ pub trait Device {
         if let Some(batter_packet) = self.get_battery_packet() {
             self.prepare_write();
             self.write_hid_report(&batter_packet)?;
-            std::thread::sleep(RESPONSE_DELAY);
-            if let Some(events) = self.wait_for_updates(Duration::from_secs(1)) {
+            if let Some(events) = self.wait_for_updates(ACTIVE_REFRESH_TIME_OUT) {
                 for event in events {
                     // Some headsets send this if they just turned on so we should refresh the
                     // state

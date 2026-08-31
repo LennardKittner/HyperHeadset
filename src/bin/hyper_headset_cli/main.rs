@@ -7,6 +7,7 @@ use std::time::Duration;
 use clap::Parser;
 use hyper_headset::arguments::prep_for_parsing;
 use hyper_headset::devices::Headset;
+use hyper_headset::DELAY_BETWEEN_RECONNECT_ATTEMPS;
 use hyper_headset::{
     arguments::{create_command_for_headset, handle_arguments, ApplicationArguments, VERBOSE},
     devices::connect_compatible_device,
@@ -16,7 +17,6 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
     use hyper_headset::socket::SocketHandler;
     use hyper_headset::warn_eq_unavailable_once;
-    use std::time::Duration;
 
     use hyper_headset::devices::connect_compatible_device;
 
@@ -25,7 +25,7 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
 
     #[cfg(target_os = "linux")]
     let mut socket_handler = if !SocketHandler::socket_present() {
-        Some(SocketHandler::new()?)
+        Some(SocketHandler::new().await?)
     } else {
         None
     };
@@ -109,7 +109,7 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
                     eprintln!("Connecting failed with error: {e}");
                 }
             }
-            std::thread::sleep(Duration::from_secs(1));
+            tokio::time::sleep(DELAY_BETWEEN_RECONNECT_ATTEMPS).await;
         };
 
         #[cfg(feature = "eq-support")]

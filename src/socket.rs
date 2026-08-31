@@ -4,8 +4,10 @@ use std::time::Duration;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
 };
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
+use tokio::net::UnixListener as TokioUnixListener;
+use tokio::net::UnixStream as TokioUnixStream;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::mpsc::Sender;
@@ -13,9 +15,9 @@ use tokio::sync::mpsc::Sender;
 use clap::Parser;
 
 use crate::arguments::{handle_arguments, prep_for_parsing, ApplicationArguments};
-use crate::devices::{DeviceEvent, DeviceProperties, Headset};
 #[cfg(not(feature = "eq-support"))]
-use crate::{debug_log_error, debug_log_error_ret};
+use crate::debug_log_error;
+use crate::devices::{DeviceEvent, DeviceProperties, Headset};
 use crate::{debug_println, CHANNEL_BUFFER_SIZE};
 
 /// path to the socket
@@ -104,24 +106,22 @@ async fn handle_client(
     client_id: u64,
     new_connection_tx: Sender<(u64, Option<mpsc::Sender<String>>)>,
     command_tx: Sender<(u64, ApplicationArguments)>,
-    stream: UnixStream,
+    stream: TokioUnixStream,
 ) {
     let (state_tx, mut state_rx) = mpsc::channel::<String>(CHANNEL_BUFFER_SIZE);
     debug_log_error!(new_connection_tx.send((client_id, Some(state_tx))).await);
 
-    let Ok(mut writer) = debug_log_error_ret!(stream.try_clone()) else {
-        return;
-    };
-    let reader = BufReader::new(stream);
-    for line in reader.lines() {
-        let Ok(line) = line else {
-            continue;
-        };
+    let (reader, mut writer) = stream.into_split();
+
+    let reader = TokioBufReader::new(reader);
+    let mut lines = reader.lines();
+    while let Ok(Some(line)) = lines.next_line().await {
         let args = match ApplicationArguments::try_parse_from(prep_for_parsing(&line)) {
             Ok(args) => args,
             // --version is handled through the error
+            // --help is handled explicitly so only options supported by the headset are listed
             Err(err) => {
-                debug_log_error!(writer.write_all(err.to_string().as_bytes()));
+                debug_log_error!(writer.write_all(err.to_string().as_bytes()).await);
                 continue;
             }
         };
@@ -129,7 +129,7 @@ async fn handle_client(
         let Some(respone) = state_rx.recv().await else {
             return;
         };
-        debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()));
+        debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()).await);
     }
     debug_log_error!(new_connection_tx.send((client_id, None)).await);
 }
@@ -143,7 +143,7 @@ impl SocketHandler {
     }
 
     /// create a new socket and listen for clients
-    pub fn new() -> io::Result<SocketHandler> {
+    pub async fn new() -> io::Result<SocketHandler> {
         let socket_path =
             std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
 
@@ -152,16 +152,16 @@ impl SocketHandler {
         if std::fs::metadata(&socket_path).is_ok() {
             std::fs::remove_file(&socket_path)?;
         }
-        let socket = UnixListener::bind(socket_path)?;
-        let tokio_handle = tokio::runtime::Handle::current();
+        let socket = TokioUnixListener::bind(socket_path)?;
 
         let (command_tx, command_rx) =
             mpsc::channel::<(u64, ApplicationArguments)>(CHANNEL_BUFFER_SIZE);
         let (new_connection_tx, new_connection_rx) =
             mpsc::channel::<(u64, Option<mpsc::Sender<String>>)>(CHANNEL_BUFFER_SIZE);
-        std::thread::spawn(move || {
-            for (client_id, stream) in socket.incoming().enumerate() {
-                let stream = match stream {
+        tokio::spawn(async move {
+            let mut client_id = 0;
+            loop {
+                let (stream, _) = match socket.accept().await {
                     Ok(stream) => stream,
                     Err(err) => {
                         eprintln!("Failed to establish socket connection with err: {err:}");
@@ -171,15 +171,10 @@ impl SocketHandler {
 
                 let new_connection_tx = new_connection_tx.clone();
                 let command_tx = command_tx.clone();
-                let tokio_handle = tokio_handle.clone();
-                std::thread::spawn(move || {
-                    tokio_handle.block_on(handle_client(
-                        client_id as u64,
-                        new_connection_tx,
-                        command_tx,
-                        stream,
-                    ));
+                tokio::spawn(async move {
+                    handle_client(client_id as u64, new_connection_tx, command_tx, stream).await;
                 });
+                client_id += 1;
             }
         });
 

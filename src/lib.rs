@@ -1,5 +1,7 @@
 // #![warn(missing_docs)]
 
+use std::time::Duration;
+
 use dialog::DialogBox;
 
 pub mod devices;
@@ -21,6 +23,7 @@ pub mod socket;
 pub mod arguments;
 
 pub const CHANNEL_BUFFER_SIZE: usize = 128;
+pub const DELAY_BETWEEN_RECONNECT_ATTEMPS: Duration = Duration::from_millis(500);
 
 /// only prints in debug mode or when verbose
 #[macro_export]
