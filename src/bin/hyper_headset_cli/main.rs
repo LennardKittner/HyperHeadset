@@ -247,14 +247,12 @@ fn main() {
         use hyper_headset::udev_rule::act_as_askpass_handler;
         use hyper_headset::udev_rule::prompt_user_for_udev_rule;
 
-        if let Ok(name) = std::env::current_exe() {
-            if let Some(name) = name.to_str() {
-                if let Ok(askpass) = std::env::var("SUDO_ASKPASS") {
-                    if name == askpass {
-                        act_as_askpass_handler();
-                    }
-                }
-            }
+        if let Ok(name) = std::env::current_exe()
+            && let Some(name) = name.to_str()
+            && let Ok(askpass) = std::env::var("SUDO_ASKPASS")
+            && name == askpass
+        {
+            act_as_askpass_handler();
         }
         prompt_user_for_udev_rule();
     }

@@ -12,11 +12,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dbus::arg::{PropMap, RefArg, Variant};
-use dbus::blocking::stdintf::org_freedesktop_dbus::PropertiesPropertiesChanged;
-use dbus::blocking::Connection;
-use dbus::message::MatchRule;
 use dbus::Path;
+use dbus::arg::{PropMap, RefArg, Variant};
+use dbus::blocking::Connection;
+use dbus::blocking::stdintf::org_freedesktop_dbus::PropertiesPropertiesChanged;
+use dbus::message::MatchRule;
 
 const TX_UUID: &str = "43484152-2dab-3241-6972-6f6861424c45";
 const RX_UUID: &str = "43484152-2dab-3141-6972-6f6861424c45";
@@ -80,10 +80,10 @@ impl RaceClient {
         let rule = MatchRule::new_signal("org.freedesktop.DBus.Properties", "PropertiesChanged")
             .with_path(rx_path.clone());
         conn.add_match(rule, move |args: PropertiesPropertiesChanged, _, _| {
-            if let Some(Variant(value)) = args.changed_properties.get("Value") {
-                if let Some(bytes) = extract_byte_array(value.as_ref()) {
-                    inbox_clone.lock().unwrap().push(bytes);
-                }
+            if let Some(Variant(value)) = args.changed_properties.get("Value")
+                && let Some(bytes) = extract_byte_array(value.as_ref())
+            {
+                inbox_clone.lock().unwrap().push(bytes);
             }
             true
         })?;

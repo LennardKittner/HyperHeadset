@@ -188,10 +188,8 @@ impl Headset {
 /// (on Linux) fall back to a Bluetooth-connected HyperX headset.
 pub fn connect_compatible_device(no_socket: bool) -> Result<Headset, DeviceError> {
     #[cfg(target_os = "linux")]
-    if !no_socket {
-        if let Ok(socket_client) = SocketClient::new() {
-            return Ok(Headset::SocketClient(socket_client));
-        }
+    if !no_socket && let Ok(socket_client) = SocketClient::new() {
+        return Ok(Headset::SocketClient(socket_client));
     }
     match connect_hid_device() {
         Ok(device) => Ok(Headset::Hid(device)),
@@ -402,14 +400,14 @@ impl DeviceState {
                         }
                     }
                 } else {
-                    if let Some(name) = info.product_string() {
-                        if name.contains("HyperX") {
-                            potential_devices.insert((
-                                info.vendor_id(),
-                                info.product_id(),
-                                info.product_string(),
-                            ));
-                        }
+                    if let Some(name) = info.product_string()
+                        && name.contains("HyperX")
+                    {
+                        potential_devices.insert((
+                            info.vendor_id(),
+                            info.product_id(),
+                            info.product_string(),
+                        ));
                     }
                     None
                 }
@@ -1230,16 +1228,16 @@ pub trait Device {
     /// Only the battery level is actively queried because it is not communicated by the device on its own
     fn passive_refresh_state(&mut self) -> Result<(), DeviceError> {
         let mut request_active_refresh = false;
-        if self.allow_passive_refresh() {
-            if let Some(events) = self.wait_for_updates(PASSIVE_REFRESH_TIME_OUT) {
-                for event in events {
-                    // Some headsets send this if they just turned on so we should refresh the
-                    // state
-                    if matches!(event, DeviceEvent::WirelessConnected(true)) {
-                        request_active_refresh = true;
-                    }
-                    self.get_device_state_mut().update_self_with_event(&event);
+        if self.allow_passive_refresh()
+            && let Some(events) = self.wait_for_updates(PASSIVE_REFRESH_TIME_OUT)
+        {
+            for event in events {
+                // Some headsets send this if they just turned on so we should refresh the
+                // state
+                if matches!(event, DeviceEvent::WirelessConnected(true)) {
+                    request_active_refresh = true;
                 }
+                self.get_device_state_mut().update_self_with_event(&event);
             }
         }
         if let Some(batter_packet) = self.get_battery_packet() {
@@ -1285,7 +1283,9 @@ pub trait Device {
                         Err(format!("Failed to mute with error: {:?}", err))?;
                     }
                 } else {
-                    Err("ERROR: Microphone mute control is not supported on this device (hardware button only)")?;
+                    Err(
+                        "ERROR: Microphone mute control is not supported on this device (hardware button only)",
+                    )?;
                 }
             }
             DeviceEvent::SideToneOn(enable) => {

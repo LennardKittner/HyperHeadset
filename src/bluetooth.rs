@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use dbus::Path;
 use dbus::arg::{PropMap, RefArg};
 use dbus::blocking::Connection;
-use dbus::Path;
 
 use crate::airoha_race::RaceClient;
 use crate::devices::{DeviceError, DeviceProperties};
@@ -158,20 +158,23 @@ fn read_airoha_via(client: &RaceClient) -> AirohaSnapshot {
     let mut snap = AirohaSnapshot::default();
     // Voice prompt — response: [status, module_id_le16, value_le16].
     // value 0x0000 = off, non-zero (typically 0xFFFF) = on.
-    if let Ok(body) = client.request(RACE_GET_MMI_COMMON_CONFIG, &MOD_VOICE_PROMPT.to_le_bytes()) {
-        if body.len() >= 5 && body[0] == 0 && u16_le(&body[1..3]) == MOD_VOICE_PROMPT {
-            snap.voice_prompt_on = Some(u16_le(&body[3..5]) != 0);
-        }
+    if let Ok(body) = client.request(RACE_GET_MMI_COMMON_CONFIG, &MOD_VOICE_PROMPT.to_le_bytes())
+        && body.len() >= 5
+        && body[0] == 0
+        && u16_le(&body[1..3]) == MOD_VOICE_PROMPT
+    {
+        snap.voice_prompt_on = Some(u16_le(&body[3..5]) != 0);
     }
     // Auto power off — response: [status, module_id_le16, enabled_le16, timeout_minutes_le16, …].
     if let Ok(body) = client.request(
         RACE_GET_MMI_COMMON_CONFIG,
         &MOD_AUTO_POWER_OFF.to_le_bytes(),
-    ) {
-        if body.len() >= 7 && body[0] == 0 && u16_le(&body[1..3]) == MOD_AUTO_POWER_OFF {
-            snap.auto_power_off_enabled = Some(u16_le(&body[3..5]) != 0);
-            snap.auto_power_off_minutes = Some(u16_le(&body[5..7]));
-        }
+    ) && body.len() >= 7
+        && body[0] == 0
+        && u16_le(&body[1..3]) == MOD_AUTO_POWER_OFF
+    {
+        snap.auto_power_off_enabled = Some(u16_le(&body[3..5]) != 0);
+        snap.auto_power_off_minutes = Some(u16_le(&body[5..7]));
     }
     snap
 }

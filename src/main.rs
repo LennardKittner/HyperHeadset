@@ -211,14 +211,12 @@ async fn main() {
     use hyper_headset::devices::{connect_compatible_device, DeviceEvent};
     use status_tray::{StatusTray, TrayHandler};
 
-    if let Ok(name) = std::env::current_exe() {
-        if let Some(name) = name.to_str() {
-            if let Ok(askpass) = std::env::var("SUDO_ASKPASS") {
-                if name == askpass {
-                    act_as_askpass_handler();
-                }
-            }
-        }
+    if let Ok(name) = std::env::current_exe()
+        && let Some(name) = name.to_str()
+        && let Ok(askpass) = std::env::var("SUDO_ASKPASS")
+        && name == askpass
+    {
+        act_as_askpass_handler();
     }
 
     let allow_socket = std::env::var("NO_SOCKET").is_err();
