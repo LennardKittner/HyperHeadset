@@ -40,7 +40,7 @@ pub fn format_int_value(value: u8, suffix: &str) -> String {
     }
 }
 
-type DeviceFactory = fn(DeviceState) -> Box<dyn Device>;
+type DeviceFactory = fn(DeviceState) -> Box<dyn Device + Send>;
 
 struct DeviceEntry {
     vendor_ids: &'static [u16],
@@ -92,7 +92,7 @@ const RESPONSE_BUFFER_SIZE: usize = 256;
 /// Linux, over Bluetooth. Frontends (tray, CLI) consume this uniformly via the
 /// small interface below, regardless of the underlying backend.
 pub enum Headset {
-    Hid(Box<dyn Device>),
+    Hid(Box<dyn Device + Send>),
     #[cfg(target_os = "linux")]
     Bluetooth(crate::bluetooth::BluetoothHeadset),
     #[cfg(target_os = "linux")]
@@ -104,7 +104,7 @@ impl Headset {
     /// dongle, or `None` when it is a Bluetooth fallback. Frontends use this to
     /// gate HID-only features (e.g. the equalizer) without matching on the enum,
     /// which would be an irrefutable pattern on platforms without a Bluetooth arm.
-    pub fn hid_mut(&mut self) -> Option<&mut Box<dyn Device>> {
+    pub fn hid_mut(&mut self) -> Option<&mut Box<dyn Device + Send>> {
         match self {
             Headset::Hid(device) => Some(device),
             #[cfg(target_os = "linux")]
@@ -205,7 +205,7 @@ pub fn connect_compatible_device(no_socket: bool) -> Result<Headset, DeviceError
     }
 }
 
-fn connect_hid_device() -> Result<Box<dyn Device>, DeviceError> {
+fn connect_hid_device() -> Result<Box<dyn Device + Send>, DeviceError> {
     let all_product_ids: Vec<u16> = DEVICE_REGISTER
         .iter()
         .flat_map(|e| e.product_ids.iter().copied())
@@ -481,7 +481,7 @@ impl DeviceState {
             DeviceEvent::NoiseGateActive(on) => {
                 self.device_properties.noise_gate_active = Some(*on)
             }
-            DeviceEvent::EqualizerPreset(ref name) => {
+            DeviceEvent::EqualizerPreset(name) => {
                 self.device_properties.active_eq_preset = Some(name.clone());
                 self.device_properties.eq_synced = Some(true);
             }
@@ -862,6 +862,18 @@ pub enum DeviceError {
     NoResponse(),
     #[termination(msg("Unknown response: {0:?} with length: {1:?}"))]
     UnknownResponse([u8; 8], usize),
+}
+
+impl DeviceError {
+    /// an error that does not require reconnecting to the device
+    pub fn is_minor_error(&self) -> bool {
+        matches!(
+            self,
+            DeviceError::HeadSetOff()
+                | DeviceError::NoResponse()
+                | DeviceError::UnknownResponse(_, _)
+        )
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -14,11 +14,12 @@ use tokio::sync::mpsc::Sender;
 
 use clap::Parser;
 
-use crate::arguments::{handle_arguments, prep_for_parsing, ApplicationArguments};
+use crate::arguments::{ApplicationArguments, handle_arguments_async, prep_for_parsing};
+use crate::async_device::AsyncHeadset;
 #[cfg(not(feature = "eq-support"))]
 use crate::debug_log_error;
-use crate::devices::{DeviceEvent, DeviceProperties, Headset};
-use crate::{debug_println, CHANNEL_BUFFER_SIZE};
+use crate::devices::{DeviceEvent, DeviceProperties};
+use crate::{CHANNEL_BUFFER_SIZE, debug_println};
 
 /// path to the socket
 pub const SOCKET_PATH: &str = "/hyper_headset.sock";
@@ -198,9 +199,9 @@ impl SocketHandler {
     /// This function is separate from the receiving function to allow safe cancellation of the
     /// receiving function.
     /// This function is not safe to cancel.
-    pub async fn handle_client_requests(&mut self, device: &mut Headset) {
+    pub async fn handle_client_requests(&mut self, device: &mut AsyncHeadset) {
         for (client_id, arguments) in self.request_buffer.drain(..) {
-            let result = match handle_arguments(true, &arguments, device) {
+            let result = match handle_arguments_async(true, &arguments, device).await {
                 Ok(result) => result,
                 Err(err) => format!("Err({err})"),
             };

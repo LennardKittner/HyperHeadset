@@ -5,23 +5,17 @@ use std::io;
 use std::time::Duration;
 
 use clap::Parser;
-use hyper_headset::arguments::prep_for_parsing;
+use hyper_headset::arguments::{handle_arguments_async, prep_for_parsing};
+use hyper_headset::async_device::AsyncHeadset;
 use hyper_headset::devices::Headset;
-use hyper_headset::DELAY_BETWEEN_RECONNECT_ATTEMPS;
 use hyper_headset::{
-    arguments::{create_command_for_headset, handle_arguments, ApplicationArguments, VERBOSE},
+    arguments::{ApplicationArguments, VERBOSE, create_command_for_headset, handle_arguments},
     devices::connect_compatible_device,
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
     use hyper_headset::socket::SocketHandler;
-    use hyper_headset::warn_eq_unavailable_once;
-
-    use hyper_headset::devices::connect_compatible_device;
-
-    #[cfg(feature = "eq-support")]
-    let mut eq = EqSession::new();
 
     #[cfg(target_os = "linux")]
     let mut socket_handler = if !SocketHandler::socket_present() {
@@ -31,95 +25,59 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
     };
     let mut std_in_reader = BufReader::new(tokio::io::stdin());
 
-    let mut device = previous_device;
+    let mut device = AsyncHeadset::from_sync_device(socket_handler.is_some(), previous_device);
+    // Run tick loop while connected
     loop {
-        // Run tick loop while connected
-        let mut run_counter = 0;
-        loop {
-            match if run_counter % 30 == 0 {
-                device.active_refresh_state()
-            } else {
-                device.passive_refresh_state()
-            } {
-                Ok(()) => (),
-                Err(error) => {
-                    eprintln!("{error}");
-                    break; // exit tick loop to retry connection in the outer loop
-                }
-            };
+        let mut std_in_buffer = String::new();
+        let mut received_std_in = false;
+        #[cfg(target_os = "linux")]
+        if let Some(socket_handler) = &mut socket_handler {
+            use tokio::{select, time};
 
-            let mut std_in_buffer = String::new();
-            let mut received_std_in = false;
-            #[cfg(target_os = "linux")]
-            if let Some(socket_handler) = &mut socket_handler {
-                use tokio::{select, time};
-
-                select! {
-                _ = socket_handler.recv_client_commands() => {},
-                _ = std_in_reader.read_line(&mut std_in_buffer) => {
-                    received_std_in = true;
-                },
-                _ = time::sleep(refresh_interval) => {},
-                }
+            select! {
+            _ = socket_handler.recv_client_commands() => {
                 socket_handler.handle_client_requests(&mut device).await;
+            },
+            _ = std_in_reader.read_line(&mut std_in_buffer) => {
+                received_std_in = true;
+            },
+            _ = time::sleep(refresh_interval) => {},
             }
-
-            #[cfg(not(target_os = "linux"))]
-            debug_log_error!(
-                tokio::time::timeout(
-                    refresh_interval,
-                    std_in_reader.read_line(&mut std_in_buffer),
-                )
-                .await
-            );
-            if received_std_in {
-                let arguments =
-                    match ApplicationArguments::try_parse_from(prep_for_parsing(&std_in_buffer)) {
-                        Ok(args) => args,
-                        Err(err) => {
-                            println!("{err}");
-                            continue;
-                        }
-                    };
-                let result = match handle_arguments(true, &arguments, &mut device) {
-                    Ok(result) => result,
-                    Err(err) => format!("Err({err})"),
-                };
-                println!("{result}");
-            }
-
-            // Per-tick EQ session work: pick up watcher changes, sync
-            // active preset on reconnect.
-            #[cfg(feature = "eq-support")]
-            if let Some(ref mut eq) = eq {
-                if let Some(dev) = device.hid_mut() {
-                    eq.load_if_config_changed(&mut **dev);
-                    eq.sync_if_reconnected(&mut **dev);
-                }
-            }
-
-            run_counter += 1;
         }
 
-        // (Re-)connect to device
-        device = loop {
-            match connect_compatible_device(socket_handler.is_some()) {
-                Ok(d) => break d,
-                Err(e) => {
-                    eprintln!("Connecting failed with error: {e}");
-                }
-            }
-            tokio::time::sleep(DELAY_BETWEEN_RECONNECT_ATTEMPS).await;
-        };
+        #[cfg(not(target_os = "linux"))]
+        debug_log_error!(
+            tokio::time::timeout(
+                refresh_interval,
+                std_in_reader.read_line(&mut std_in_buffer),
+            )
+            .await
+        );
+        if received_std_in {
+            let arguments =
+                match ApplicationArguments::try_parse_from(prep_for_parsing(&std_in_buffer)) {
+                    Ok(args) => args,
+                    Err(err) => {
+                        println!("{err}");
+                        continue;
+                    }
+                };
+            let result = match handle_arguments_async(true, &arguments, &mut device).await {
+                Ok(result) => result,
+                Err(err) => format!("Err({err})"),
+            };
+            println!("{result}");
+        }
 
+        // Per-tick EQ session work: pick up watcher changes, sync
+        // active preset on reconnect.
         #[cfg(feature = "eq-support")]
         if let Some(ref mut eq) = eq {
             if let Some(dev) = device.hid_mut() {
-                eq.bind_device(&mut **dev);
+                eq.load_if_config_changed(&mut **dev);
+                eq.sync_if_reconnected(&mut **dev);
             }
         }
-        #[cfg(not(feature = "eq-support"))]
-        warn_eq_unavailable_once(device.device_properties().can_set_equalizer);
     }
 }
 
@@ -184,7 +142,7 @@ fn parse_band_ref(s: &str) -> Result<u8, String> {
             return Err(format!(
                 "Unknown frequency suffix '{}' in '{}'. Use 'hz' or 'khz'.",
                 suffix, s
-            ))
+            ));
         }
     };
 
@@ -274,7 +232,7 @@ fn main() {
 
     // print help with headset specific options
     if args.help {
-        let mut command = create_command_for_headset(&device);
+        let mut command = create_command_for_headset(&device.device_properties());
         let _ = command.print_long_help();
         return;
     }
@@ -283,11 +241,15 @@ fn main() {
 
     #[cfg(not(feature = "eq-support"))]
     if _can_set_eq {
-        eprintln!("Tip: This headset supports EQ. Rebuild with --features eq-support for EQ presets, or --features eq-editor for the TUI equalizer.");
+        eprintln!(
+            "Tip: This headset supports EQ. Rebuild with --features eq-support for EQ presets, or --features eq-editor for the TUI equalizer."
+        );
     }
     #[cfg(all(feature = "eq-support", not(feature = "eq-editor")))]
     if _can_set_eq {
-        eprintln!("Tip: This headset supports EQ. Rebuild with --features eq-editor for the TUI equalizer.");
+        eprintln!(
+            "Tip: This headset supports EQ. Rebuild with --features eq-editor for the TUI equalizer."
+        );
     }
 
     // EQ TUI editor (--eq) - returns early
@@ -355,6 +317,11 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+
+    if let Err(err) = device.active_refresh_state() {
+        eprintln!("Error during initial state query: {err}");
+        return;
     }
 
     // json, raw, and help are handled separately because the state should be printed after all the

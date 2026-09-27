@@ -22,6 +22,8 @@ pub mod socket;
 
 pub mod arguments;
 
+pub mod async_device;
+
 pub const CHANNEL_BUFFER_SIZE: usize = 128;
 pub const DELAY_BETWEEN_RECONNECT_ATTEMPS: Duration = Duration::from_millis(500);
 

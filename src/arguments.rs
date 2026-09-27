@@ -6,7 +6,10 @@ use std::{
     time::Duration,
 };
 
-use crate::devices::{DeviceEvent, DeviceProperties, Headset};
+use crate::{
+    async_device::AsyncHeadset,
+    devices::{DeviceEvent, DeviceProperties, Headset},
+};
 use clap::{CommandFactory, Parser};
 
 /// Whether the app should use verbose logging
@@ -160,14 +163,12 @@ pub struct ApplicationArguments {
 }
 
 /// hides all options not supported by the headset
-pub fn create_command_for_headset(device: &Headset) -> clap::Command {
+pub fn create_command_for_headset(properties: &DeviceProperties) -> clap::Command {
     let mut cmd = ApplicationArguments::command();
 
     if SHOW_ALL_OPTIONS {
         return cmd;
     }
-
-    let properties = device.device_properties();
 
     #[allow(clippy::type_complexity)]
     let options: &[(&str, fn(&DeviceProperties) -> bool)] = &[
@@ -188,7 +189,7 @@ pub fn create_command_for_headset(device: &Headset) -> clap::Command {
     ];
 
     for (name, supported) in options {
-        cmd = cmd.mut_arg(name, |arg| arg.hide(!supported(&properties)));
+        cmd = cmd.mut_arg(name, |arg| arg.hide(!supported(properties)));
     }
 
     cmd
@@ -218,6 +219,87 @@ pub fn handle_arguments(
     arguments: &ApplicationArguments,
     device: &mut Headset,
 ) -> Result<String, String> {
+    let commands = extract_commands(arguments);
+
+    let commands_issued = !commands.is_empty();
+    for command in commands {
+        device.try_apply(command)?;
+    }
+
+    if commands_issued {
+        device.passive_refresh_state().map_err(|e| e.to_string())?;
+        device.active_refresh_state().map_err(|e| e.to_string())?;
+    }
+
+    if server_arguments && arguments.verbose {
+        return Err("Invalid argument \"verbose\"".to_string());
+    }
+    if server_arguments && arguments.server {
+        return Err("Invalid argument \"server\"".to_string());
+    }
+    if server_arguments && arguments.refresh_interval.is_some() {
+        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
+    }
+    if arguments.help {
+        return Ok(create_command_for_headset(&device.device_properties())
+            .render_long_help()
+            .to_string());
+    }
+    if arguments.json {
+        return Ok(device.device_properties().to_json());
+    }
+    if arguments.raw {
+        return Ok(device.device_properties().to_string());
+    }
+    Ok("Ok".to_string())
+}
+
+/// Handle application arguments also issues commands to the headset
+/// Some arguments only make sense as launch arguments, which can be disabled using
+/// `server_arguments`
+pub async fn handle_arguments_async(
+    server_arguments: bool,
+    arguments: &ApplicationArguments,
+    device: &mut AsyncHeadset,
+) -> Result<String, String> {
+    let commands = extract_commands(arguments);
+
+    device.try_apply(commands).await?;
+
+    if server_arguments && arguments.verbose {
+        return Err("Invalid argument \"verbose\"".to_string());
+    }
+    if server_arguments && arguments.server {
+        return Err("Invalid argument \"server\"".to_string());
+    }
+    if server_arguments && arguments.refresh_interval.is_some() {
+        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
+    }
+    if arguments.help {
+        return Ok(create_command_for_headset(
+            &device
+                .device_properties()
+                .ok_or("No device state found".to_string())?,
+        )
+        .render_long_help()
+        .to_string());
+    }
+    if arguments.json {
+        return Ok(device
+            .device_properties()
+            .ok_or("No device state found".to_string())?
+            .to_json());
+    }
+    if arguments.raw {
+        return Ok(device
+            .device_properties()
+            .ok_or("No device state found".to_string())?
+            .to_string());
+    }
+    Ok("Ok".to_string())
+}
+
+fn extract_commands(arguments: &ApplicationArguments) -> Vec<DeviceEvent> {
     let mut commands = Vec::new();
 
     if let Some(delay) = arguments.automatic_shutdown {
@@ -246,36 +328,5 @@ pub fn handle_arguments(
     if let Some(activate) = arguments.activate_noise_gate {
         commands.push(DeviceEvent::NoiseGateActive(activate));
     }
-
-    let commands_issued = !commands.is_empty();
-    for command in commands {
-        device.try_apply(command)?;
-    }
-
-    if commands_issued {
-        device.passive_refresh_state().map_err(|e| e.to_string())?;
-        device.active_refresh_state().map_err(|e| e.to_string())?;
-    }
-
-    if server_arguments && arguments.verbose {
-        return Err("Invalid argument \"verbose\"".to_string());
-    }
-    if server_arguments && arguments.server {
-        return Err("Invalid argument \"server\"".to_string());
-    }
-    if server_arguments && arguments.refresh_interval.is_some() {
-        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
-    }
-    if arguments.help {
-        return Ok(create_command_for_headset(device)
-            .render_long_help()
-            .to_string());
-    }
-    if arguments.json {
-        return Ok(device.device_properties().to_json());
-    }
-    if arguments.raw {
-        return Ok(device.device_properties().to_string());
-    }
-    Ok("Ok".to_string())
+    commands
 }

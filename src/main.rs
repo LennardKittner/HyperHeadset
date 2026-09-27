@@ -12,9 +12,10 @@ mod tray_battery_icon_state;
 #[cfg(feature = "eq-support")]
 use hyper_headset::eq::session::EqSession;
 use hyper_headset::{
-    arguments::VERBOSE,
-    udev_rule::{act_as_askpass_handler, prompt_user_for_udev_rule},
     CHANNEL_BUFFER_SIZE,
+    arguments::VERBOSE,
+    debug_log_error,
+    udev_rule::{act_as_askpass_handler, prompt_user_for_udev_rule},
 };
 use tokio::{select, time};
 
@@ -23,9 +24,9 @@ fn main() {
     use clap::ArgAction;
     use std::sync::mpsc;
 
+    use hyper_headset::VERBOSE;
     use hyper_headset::devices::{DeviceEvent, DeviceProperties};
     use hyper_headset::warn_eq_unavailable_once;
-    use hyper_headset::VERBOSE;
     use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
 
     use crate::status_tray_not_linux::TrayApp;
@@ -196,6 +197,8 @@ fn main() {
 
 //TODO:
 // - handle eq stuff
+// - test on windows / linux
+// - README
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
@@ -203,12 +206,12 @@ async fn main() {
     use clap::ArgAction;
     use clap::{Arg, Command};
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+    use hyper_headset::async_device::AsyncHeadset;
+    use hyper_headset::devices::DeviceError;
     use hyper_headset::socket::SocketHandler;
-    use hyper_headset::warn_eq_unavailable_once;
     use std::time::Duration;
     use tokio::sync::mpsc;
 
-    use hyper_headset::devices::{connect_compatible_device, DeviceEvent};
     use status_tray::{StatusTray, TrayHandler};
 
     if let Ok(name) = std::env::current_exe()
@@ -281,8 +284,9 @@ async fn main() {
     let refresh_interval = *matches.get_one::<u64>("refresh-interval").unwrap_or(&3);
     let refresh_interval = Duration::from_secs(refresh_interval);
 
-    let (tx, mut rx) = mpsc::channel(CHANNEL_BUFFER_SIZE);
-    let tray_handler = match TrayHandler::new(StatusTray::new(tx, monochrome_icons)).await {
+    let (tray_sender, mut tray_receiver) = mpsc::channel(CHANNEL_BUFFER_SIZE);
+    let tray_handler = match TrayHandler::new(StatusTray::new(tray_sender, monochrome_icons)).await
+    {
         Ok(tray) => tray,
         Err(e) => {
             eprintln!("Failed to create the tray with error: {e:?}");
@@ -305,111 +309,77 @@ async fn main() {
         None
     };
 
-    loop {
-        // (Re-)connect to device
-        let mut device = loop {
-            use hyper_headset::DELAY_BETWEEN_RECONNECT_ATTEMPS;
+    let mut device = AsyncHeadset::new(socket_handler.is_some() || !allow_socket);
+    let mut muted: Option<bool> = None;
 
-            match connect_compatible_device(socket_handler.is_some()) {
-                Ok(d) => break d,
-                Err(e) => {
-                    tray_handler.clear_state().await;
-                    eprintln!("Connecting failed with error: {e}");
+    // Run tick loop while connected
+    loop {
+        if let Some(Some(mute_state)) = device
+            .device_properties()
+            .map(|properteis| properteis.muted)
+        {
+            if let Some(muted) = &mut muted {
+                if *muted != mute_state
+                    && let Some(enigo) = &mut enigo
+                    && let Err(e) = enigo.key(Key::MicMute, Direction::Click)
+                {
+                    eprintln!("Failed to press key on mute: {e}");
+                }
+                *muted = mute_state;
+            };
+            muted = Some(mute_state);
+        }
+
+        // Process tray device commands
+        // with the default refresh_interval the state is only actively queried every 3min
+        // querying the device too frequently can lead to instability
+        let mut buffer = Vec::new();
+        if let Some(socket_handler) = &mut socket_handler {
+            select! {
+                _ = tray_receiver.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE) => {
+                    let _ = device.try_apply(buffer).await;
+                }
+                _ = socket_handler.recv_client_commands() => {
+                    socket_handler.handle_client_requests(&mut device).await;
+                }
+                _ = device.wait_for_update() => {
+                    if let Some(properties) = device.device_properties() {
+                        tray_handler.update(&properties).await;
+                    } else {
+                        tray_handler.clear_state().await;
+                    }
+                }
+                _ = time::sleep(refresh_interval) => {
                 }
             }
-            tokio::time::sleep(DELAY_BETWEEN_RECONNECT_ATTEMPS).await;
-        };
-
-        #[cfg(feature = "eq-support")]
-        if let Some(ref mut eq) = eq {
-            if let Some(dev) = device.hid_mut() {
-                eq.bind_device(&mut **dev);
+        } else {
+            select! {
+                _ = tray_receiver.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE) => {
+                    let _ = device.try_apply(buffer).await;
+                }
+                _ = device.wait_for_update() => {
+                    if let Some(properties) = device.device_properties() {
+                        tray_handler.update(&properties).await;
+                    } else {
+                        tray_handler.clear_state().await;
+                    }
+                }
+                _ = time::sleep(refresh_interval) => {
+                }
             }
         }
-        #[cfg(not(feature = "eq-support"))]
-        warn_eq_unavailable_once(device.device_properties().can_set_equalizer);
 
-        // Run tick loop while connected
-        let mut run_counter = 0;
-        loop {
-            let mute_state = device.device_properties().muted;
-            match if run_counter % 30 == 0 {
-                device.active_refresh_state()
-            } else {
-                device.passive_refresh_state()
-            } {
-                Ok(()) => (),
-                Err(error) => {
-                    eprintln!("{error}");
-                    tray_handler.update(&device.device_properties()).await;
-                    break; // exit tick loop to retry connection in the outer loop
-                }
-            };
-            if mute_state.is_some() && mute_state != device.device_properties().muted {
-                if let Some(enigo) = &mut enigo {
-                    if let Err(e) = enigo.key(Key::MicMute, Direction::Click) {
-                        eprintln!("Failed to press key on mute: {e}");
-                    }
-                }
+        let mut major_error_encountered = false;
+        while let Ok(err) = device.drain_error() {
+            if !err.is_minor_error() {
+                major_error_encountered = true;
             }
+            debug_log_error!(Err::<(), DeviceError>(err));
+        }
 
-            // Process tray device commands
-            // with the default refresh_interval the state is only actively queried every 3min
-            // querying the device too frequently can lead to instability
-            let mut buffer = Vec::new();
-            if let Some(socket_handler) = &mut socket_handler {
-                select! {
-                    _ = rx.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE) => {
-                    }
-                    _ = socket_handler.recv_client_commands() => {
-                    }
-                    _ = time::sleep(refresh_interval) => {
-                    }
-                }
-                socket_handler.handle_client_requests(&mut device).await;
-            } else {
-                let _ = tokio::time::timeout(
-                    refresh_interval,
-                    rx.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE),
-                )
-                .await;
-            }
-
-            // Spam-selecting EQ presets queues one event per click, but only the last
-            // selection matters, so defer EQ commands and only apply the latest one.
-            let mut pending_eq = None;
-            for command in buffer {
-                if matches!(command, DeviceEvent::EqualizerPreset(_)) {
-                    pending_eq = Some(command);
-                    continue;
-                }
-                let _ = device.try_apply(command);
-                let _ = device.passive_refresh_state();
-                let _ = device.active_refresh_state();
-            }
-            if let Some(command) = pending_eq {
-                let _ = device.try_apply(command);
-                // EQ state is app-managed and never read back from any device, but the
-                // refresh also polls unrelated properties — only skip it for devices
-                // confirmed to gain nothing from it (see skip_refresh_after_eq_write).
-                if !device.skip_refresh_after_eq_write() {
-                    let _ = device.active_refresh_state();
-                }
-            }
-
-            // Per-tick EQ session work: pick up watcher changes, sync
-            // active preset on reconnect.
-            #[cfg(feature = "eq-support")]
-            if let Some(ref mut eq) = eq {
-                if let Some(dev) = device.hid_mut() {
-                    eq.load_if_config_changed(&mut **dev);
-                    eq.sync_if_reconnected(&mut **dev);
-                }
-            }
-
-            tray_handler.update(&device.device_properties()).await;
-
-            run_counter += 1;
+        if major_error_encountered {
+            tray_handler.clear_state().await;
+            continue;
         }
     }
 }
