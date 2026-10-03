@@ -144,7 +144,7 @@ pub struct ApplicationArguments {
     #[arg(long, short = 'h', action = clap::ArgAction::SetTrue, help = "Print help")]
     pub help: bool,
 
-    #[arg(long, action = clap::ArgAction::SetTrue, hide = true)]
+    #[arg(long, action = clap::ArgAction::SetTrue, hide = true, help = "The headset state as formatted string.")]
     pub raw: bool,
 
     #[arg(long, action = clap::ArgAction::SetTrue, help = "Use JSON output. Time is in seconds.")]
@@ -152,6 +152,9 @@ pub struct ApplicationArguments {
 
     #[arg(long, action = clap::ArgAction::SetTrue, help = "Keep the application running and accept commands from stdin and, on Linux, via a Unix socket.")]
     pub server: bool,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, help = "When ever the state updated an update is send in JSON format", hide = true)]
+    pub subscribe: bool,
 
     #[cfg(feature = "eq-editor")]
     #[arg(
@@ -163,7 +166,10 @@ pub struct ApplicationArguments {
 }
 
 /// hides all options not supported by the headset
-pub fn create_command_for_headset(properties: &DeviceProperties) -> clap::Command {
+pub fn create_command_for_headset(
+    server_arguments: bool,
+    properties: &DeviceProperties,
+) -> clap::Command {
     let mut cmd = ApplicationArguments::command();
 
     if SHOW_ALL_OPTIONS {
@@ -190,6 +196,14 @@ pub fn create_command_for_headset(properties: &DeviceProperties) -> clap::Comman
 
     for (name, supported) in options {
         cmd = cmd.mut_arg(name, |arg| arg.hide(!supported(properties)));
+    }
+
+    if server_arguments {
+        cmd = cmd.mut_arg("subscribe", |arg| arg.hide(false));
+        cmd = cmd.mut_arg("raw", |arg| arg.hide(false));
+        cmd = cmd.mut_arg("verbose", |arg| arg.hide(true));
+        cmd = cmd.mut_arg("server", |arg| arg.hide(true));
+        cmd = cmd.mut_arg("refresh_interval", |arg| arg.hide(true));
     }
 
     cmd
