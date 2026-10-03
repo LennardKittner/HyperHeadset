@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 
 use crate::devices::{DeviceError, DeviceEvent, DeviceProperties};
 use crate::socket_server::SOCKET_PATH;
-use crate::{debug_log_error, debug_log_error_ret};
+use crate::debug_log_error;
 
 /// Lets the application interface with the server as a client
 pub struct SocketClient {
@@ -23,11 +23,10 @@ fn update_socket_handler(
     let mut reader = BufReader::new(socket);
     let mut buffer = Vec::new();
     debug_log_error!(reader.read_until(0, &mut buffer));
-    if buffer != [b'O', b'k', b'\n', 0] {
-        if let Ok(mut state) = state.write() {
+    if buffer != [b'O', b'k', b'\n', 0]
+        && let Ok(mut state) = state.write() {
             *state = Err(DeviceError::NoResponse())
         }
-    }
     loop {
         let mut buffer = Vec::new();
         let read_len = reader.read_until(0, &mut buffer);
