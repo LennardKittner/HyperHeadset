@@ -60,7 +60,7 @@ fn run_loop(
         let mut last_device_state = device.device_properties();
         let _ = send_state.send(Some(last_device_state.clone()));
         loop {
-            if let Err(e) = if run_counter % 30 == 0 {
+            if let Err(e) = if run_counter % 300 == 0 {
                 device.active_refresh_state()
             } else {
                 // to keep the same "tick rate" as a headset which supports passive refresh
@@ -76,9 +76,9 @@ fn run_loop(
                     continue 'reconnect;
                 }
             };
+            run_counter += 1;
             let new_device_state = device.device_properties();
             if last_device_state != new_device_state {
-                println!("new value {new_device_state:?}");
                 let _ = send_state.send(Some(new_device_state.clone()));
                 last_device_state = new_device_state;
             }
@@ -139,8 +139,6 @@ fn run_loop(
                     }
                 }
             }
-
-            run_counter += 1;
         }
     }
 }
