@@ -199,6 +199,8 @@ fn main() {
 // - handle eq stuff
 // - test on windows / linux
 // - README
+// - decide what should be pub and what pub(crate)
+// - update subscriber in cli
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
@@ -208,7 +210,7 @@ async fn main() {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
     use hyper_headset::async_device::AsyncHeadset;
     use hyper_headset::devices::DeviceError;
-    use hyper_headset::socket::SocketHandler;
+    use hyper_headset::socket_server::SocketHandler;
     use std::time::Duration;
     use tokio::sync::mpsc;
 
@@ -343,7 +345,11 @@ async fn main() {
                     socket_handler.handle_client_requests(&mut device).await;
                 }
                 _ = device.wait_for_update() => {
-                    if let Some(properties) = device.device_properties() {
+                    let properties = device
+                        .device_properties()
+                        .ok_or_else(DeviceError::NoDeviceFound);
+                    socket_handler.update_subscribers(&properties).await;
+                    if let Ok(properties) = properties {
                         tray_handler.update(&properties).await;
                     } else {
                         tray_handler.clear_state().await;

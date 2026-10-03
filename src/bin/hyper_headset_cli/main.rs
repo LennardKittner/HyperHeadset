@@ -15,7 +15,7 @@ use hyper_headset::{
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
-    use hyper_headset::socket::SocketHandler;
+    use hyper_headset::socket_server::SocketHandler;
 
     #[cfg(target_os = "linux")]
     let mut socket_handler = if !SocketHandler::socket_present() {
@@ -63,7 +63,7 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
                     }
                 };
             let result = match handle_arguments_async(true, &arguments, &mut device).await {
-                Ok(result) => result,
+                Ok((_, result)) => result,
                 Err(err) => format!("Err({err})"),
             };
             println!("{result}");
@@ -232,7 +232,7 @@ fn main() {
 
     // print help with headset specific options
     if args.help {
-        let mut command = create_command_for_headset(&device.device_properties());
+        let mut command = create_command_for_headset(false, &device.device_properties());
         let _ = command.print_long_help();
         return;
     }

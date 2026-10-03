@@ -18,7 +18,10 @@ pub mod udev_rule;
 mod airoha_race;
 
 #[cfg(target_os = "linux")]
-pub mod socket;
+pub mod socket_server;
+
+#[cfg(target_os = "linux")]
+pub mod socket_client;
 
 pub mod arguments;
 

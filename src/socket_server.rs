@@ -1,24 +1,21 @@
+use std::collections::HashMap;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
-use std::{
-    collections::HashMap,
-    io::{BufRead, BufReader, Write},
-};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::UnixListener as TokioUnixListener;
 use tokio::net::UnixStream as TokioUnixStream;
+use tokio::select;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::mpsc::Sender;
 
 use clap::Parser;
 
-use crate::arguments::{ApplicationArguments, handle_arguments_async, prep_for_parsing};
+use crate::arguments::{ApplicationArguments, MetaInfo, handle_arguments_async, prep_for_parsing};
 use crate::async_device::AsyncHeadset;
-#[cfg(not(feature = "eq-support"))]
 use crate::debug_log_error;
-use crate::devices::{DeviceEvent, DeviceProperties};
+use crate::devices::{DeviceError, DeviceProperties};
 use crate::{CHANNEL_BUFFER_SIZE, debug_println};
 
 /// path to the socket
@@ -27,78 +24,12 @@ pub const SOCKET_PATH: &str = "/hyper_headset.sock";
 /// how long to wait for a missing client
 const NEW_CONNECTION_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// Lets the application interface with the server as a client
-pub struct SocketClient {
-    cached_state: DeviceProperties,
-    socket: UnixStream,
-}
-
-impl SocketClient {
-    /// get device state from server
-    fn get_state(socket: &mut UnixStream) -> io::Result<DeviceProperties> {
-        socket.write_all("json\n".as_bytes())?;
-        let mut reader = BufReader::new(socket);
-        let mut buffer = Vec::new();
-        reader.read_until(0, &mut buffer)?;
-        if buffer.last() == Some(&0) {
-            buffer.pop();
-        }
-        let trimmed = buffer.as_slice().trim_ascii_end();
-        match serde_json::from_slice(trimmed) {
-            Ok(state) => Ok(state),
-            Err(err) => Err(io::Error::new(io::ErrorKind::InvalidData, err)),
-        }
-    }
-
-    /// create a new client and connect to the server
-    pub fn new() -> io::Result<SocketClient> {
-        let socket_path =
-            std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
-        let mut socket = UnixStream::connect(socket_path)?;
-        let cached_state = SocketClient::get_state(&mut socket)?;
-
-        Ok(SocketClient {
-            cached_state,
-            socket,
-        })
-    }
-
-    /// get the cached device properties
-    pub fn get_device_properties(&self) -> DeviceProperties {
-        self.cached_state.clone()
-    }
-
-    /// refresh the device properties
-    pub fn refresh(&mut self) -> io::Result<()> {
-        self.cached_state = SocketClient::get_state(&mut self.socket)?;
-        Ok(())
-    }
-
-    /// send a command to the server
-    pub fn try_apply(&mut self, command: DeviceEvent) -> Result<(), String> {
-        self.socket
-            .write_all(format!("{command}\n").as_bytes())
-            .map_err(|err| err.to_string())?;
-        let mut reader = BufReader::new(&self.socket);
-        let mut buffer = Vec::new();
-        let _ = reader
-            .read_until(0, &mut buffer)
-            .map_err(|err| err.to_string());
-        let response = String::from_utf8(buffer.to_vec()).map_err(|err| err.to_string())?;
-
-        if response.trim() == "Ok" {
-            Ok(())
-        } else {
-            Err(response)
-        }
-    }
-}
-
 /// Handles the socket and connected clients
 pub struct SocketHandler {
     command_rx: Receiver<(u64, ApplicationArguments)>,
     new_connection_rx: Receiver<(u64, Option<mpsc::Sender<String>>)>,
     clients: HashMap<u64, Sender<String>>,
+    subscribers: HashMap<u64, Sender<String>>,
     request_buffer: Vec<(u64, ApplicationArguments)>,
 }
 
@@ -116,21 +47,34 @@ async fn handle_client(
 
     let reader = TokioBufReader::new(reader);
     let mut lines = reader.lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let args = match ApplicationArguments::try_parse_from(prep_for_parsing(&line)) {
-            Ok(args) => args,
-            // --version is handled through the error
-            // --help is handled explicitly so only options supported by the headset are listed
-            Err(err) => {
-                debug_log_error!(writer.write_all(err.to_string().as_bytes()).await);
-                continue;
+    loop {
+        select! {
+            val = lines.next_line() => {
+                let Ok(Some(line)) = val else {
+                    break;
+                };
+                let args = match ApplicationArguments::try_parse_from(prep_for_parsing(&line)) {
+                    Ok(args) => args,
+                    // --version is handled through the error
+                    // --help is handled explicitly so only options supported by the headset are listed
+                    Err(err) => {
+                        debug_log_error!(writer.write_all(format!("{err}\n\0").as_bytes()).await);
+                        continue;
+                    }
+                };
+                debug_log_error!(command_tx.send((client_id, args)).await);
+                let Some(respone) = state_rx.recv().await else {
+                    break;
+                };
+                debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()).await);
             }
-        };
-        debug_log_error!(command_tx.send((client_id, args)).await);
-        let Some(respone) = state_rx.recv().await else {
-            return;
-        };
-        debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()).await);
+            val = state_rx.recv() => {
+                let Some(respone) = val else {
+                    break;
+                };
+                debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()).await);
+            }
+        }
     }
     debug_log_error!(new_connection_tx.send((client_id, None)).await);
 }
@@ -183,6 +127,7 @@ impl SocketHandler {
             command_rx,
             new_connection_rx,
             clients: HashMap::new(),
+            subscribers: HashMap::new(),
             request_buffer: Vec::new(),
         })
     }
@@ -195,14 +140,42 @@ impl SocketHandler {
             .await;
     }
 
+    /// register a new subscriber
+    pub fn subscribe(&mut self, client_id: u64) {
+        let Some(sender) = self.clients.get(&client_id) else {
+            return;
+        };
+        self.subscribers.insert(client_id, sender.clone());
+    }
+
+    /// send an update to all subscribers
+    pub async fn update_subscribers(&self, properties: &Result<DeviceProperties, DeviceError>) {
+        for sender in self.subscribers.values() {
+            let _ = match properties {
+                Ok(properties) => sender.send(properties.to_json()),
+                Err(e) => {
+                    let response = serde_json::to_string_pretty(e)
+                        .unwrap_or("Serialization failed".to_string());
+                    sender.send(response)
+                }
+            }
+            .await;
+        }
+    }
+
     /// handles the commands relieved from `recv_client_commands`
     /// This function is separate from the receiving function to allow safe cancellation of the
     /// receiving function.
     /// This function is not safe to cancel.
     pub async fn handle_client_requests(&mut self, device: &mut AsyncHeadset) {
-        for (client_id, arguments) in self.request_buffer.drain(..) {
+        let buffer = std::mem::take(&mut self.request_buffer);
+        for (client_id, arguments) in buffer {
             let result = match handle_arguments_async(true, &arguments, device).await {
-                Ok(result) => result,
+                Ok((MetaInfo::NewSubscriber, result)) => {
+                    self.subscribe(client_id);
+                    result
+                }
+                Ok((MetaInfo::None, result)) => result,
                 Err(err) => format!("Err({err})"),
             };
             if !self.clients.contains_key(&client_id) {
@@ -221,7 +194,10 @@ impl SocketHandler {
                 for (client_id, sender) in buffer {
                     match sender {
                         Some(sender) => self.clients.insert(client_id, sender),
-                        None => self.clients.remove(&client_id),
+                        None => {
+                            self.subscribers.remove(&client_id);
+                            self.clients.remove(&client_id)
+                        }
                     };
                 }
             }

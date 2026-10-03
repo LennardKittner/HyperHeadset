@@ -7,7 +7,7 @@ pub mod cloud_iii_s_wireless;
 pub mod cloud_iii_wireless;
 
 #[cfg(target_os = "linux")]
-use crate::socket::SocketClient;
+use crate::socket_client::SocketClient;
 use crate::{
     debug_println,
     devices::{
@@ -25,6 +25,7 @@ use std::{
     collections::HashSet,
     fmt::{Debug, Display},
     io,
+    sync::Arc,
     time::Duration,
 };
 use thistermination::TerminationFull;
@@ -132,7 +133,7 @@ impl Headset {
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(bt) => bt.refresh(),
             #[cfg(target_os = "linux")]
-            Headset::SocketClient(socket_client) => Ok(socket_client.refresh()?),
+            Headset::SocketClient(socket_client) => socket_client.refresh(),
         }
     }
 
@@ -143,7 +144,7 @@ impl Headset {
             #[cfg(target_os = "linux")]
             Headset::Bluetooth(bt) => bt.refresh(),
             #[cfg(target_os = "linux")]
-            Headset::SocketClient(socket_client) => Ok(socket_client.refresh()?),
+            Headset::SocketClient(socket_client) => socket_client.refresh(),
         }
     }
 
