@@ -225,6 +225,12 @@ pub fn prep_for_parsing(input: &str) -> Vec<String> {
         .collect::<Vec<_>>()
 }
 
+/// Meta information for the
+pub enum MetaInfo {
+    None,
+    NewSubscriber,
+}
+
 /// Handle application arguments also issues commands to the headset
 /// Some arguments only make sense as launch arguments, which can be disabled using
 /// `server_arguments`
@@ -232,7 +238,7 @@ pub fn handle_arguments(
     server_arguments: bool,
     arguments: &ApplicationArguments,
     device: &mut Headset,
-) -> Result<String, String> {
+) -> Result<(MetaInfo, String), String> {
     let commands = extract_commands(arguments);
 
     let commands_issued = !commands.is_empty();
@@ -245,27 +251,27 @@ pub fn handle_arguments(
         device.active_refresh_state().map_err(|e| e.to_string())?;
     }
 
-    if server_arguments && arguments.verbose {
-        return Err("Invalid argument \"verbose\"".to_string());
+    early_out(server_arguments, arguments)?;
+    let mut meta_info = MetaInfo::None;
+    if arguments.subscribe {
+        meta_info = MetaInfo::NewSubscriber;
     }
-    if server_arguments && arguments.server {
-        return Err("Invalid argument \"server\"".to_string());
-    }
-    if server_arguments && arguments.refresh_interval.is_some() {
-        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
-    }
+
     if arguments.help {
-        return Ok(create_command_for_headset(&device.device_properties())
-            .render_long_help()
-            .to_string());
+        return Ok((
+            meta_info,
+            create_command_for_headset(server_arguments, &device.device_properties())
+                .render_long_help()
+                .to_string(),
+        ));
     }
     if arguments.json {
-        return Ok(device.device_properties().to_json());
+        return Ok((meta_info, device.device_properties().to_json()));
     }
     if arguments.raw {
-        return Ok(device.device_properties().to_string());
+        return Ok((meta_info, device.device_properties().to_string()));
     }
-    Ok("Ok".to_string())
+    Ok((meta_info, "Ok".to_string()))
 }
 
 /// Handle application arguments also issues commands to the headset
@@ -275,11 +281,56 @@ pub async fn handle_arguments_async(
     server_arguments: bool,
     arguments: &ApplicationArguments,
     device: &mut AsyncHeadset,
-) -> Result<String, String> {
+) -> Result<(MetaInfo, String), String> {
     let commands = extract_commands(arguments);
 
     device.try_apply(commands).await?;
 
+    early_out(server_arguments, arguments)?;
+
+    let mut meta_info = MetaInfo::None;
+    if arguments.subscribe {
+        meta_info = MetaInfo::NewSubscriber;
+    }
+
+    if arguments.help {
+        return Ok((
+            meta_info,
+            create_command_for_headset(
+                server_arguments,
+                &device
+                    .device_properties()
+                    .ok_or("No device state found".to_string())?,
+            )
+            .render_long_help()
+            .to_string(),
+        ));
+    }
+    if arguments.json {
+        return Ok((
+            meta_info,
+            device
+                .device_properties()
+                .ok_or("No device state found".to_string())?
+                .to_json(),
+        ));
+    }
+    if arguments.raw {
+        return Ok((
+            meta_info,
+            device
+                .device_properties()
+                .ok_or("No device state found".to_string())?
+                .to_string(),
+        ));
+    }
+    Ok((meta_info, "Ok".to_string()))
+}
+
+fn early_out(server_arguments: bool, arguments: &ApplicationArguments) -> Result<(), String> {
+    if !server_arguments && arguments.subscribe {
+        return Err("Invalid argument \"subscribe\"".to_string());
+    }
     if server_arguments && arguments.verbose {
         return Err("Invalid argument \"verbose\"".to_string());
     }
@@ -289,28 +340,7 @@ pub async fn handle_arguments_async(
     if server_arguments && arguments.refresh_interval.is_some() {
         return Err("Invalid argument refresh_interval has to be set at launch".to_string());
     }
-    if arguments.help {
-        return Ok(create_command_for_headset(
-            &device
-                .device_properties()
-                .ok_or("No device state found".to_string())?,
-        )
-        .render_long_help()
-        .to_string());
-    }
-    if arguments.json {
-        return Ok(device
-            .device_properties()
-            .ok_or("No device state found".to_string())?
-            .to_json());
-    }
-    if arguments.raw {
-        return Ok(device
-            .device_properties()
-            .ok_or("No device state found".to_string())?
-            .to_string());
-    }
-    Ok("Ok".to_string())
+    Ok(())
 }
 
 fn extract_commands(arguments: &ApplicationArguments) -> Vec<DeviceEvent> {
