@@ -849,12 +849,16 @@ impl DeviceProperties {
     }
 }
 
-#[derive(TerminationFull)]
+#[derive(TerminationFull, Serialize, Deserialize, Clone)]
 pub enum DeviceError {
+    #[serde(skip_serializing)]
+    #[serde(skip_deserializing)]
     #[termination(msg("{0:?}"))]
-    HidError(#[from] HidError),
+    HidError(Arc<HidError>),
+    #[serde(skip_serializing)]
+    #[serde(skip_deserializing)]
     #[termination(msg("{0:?}"))]
-    IoError(#[from] io::Error),
+    IoError(Arc<io::Error>),
     #[termination(msg("No device found."))]
     NoDeviceFound(),
     #[termination(msg("No response. Is the headset turned on?"))]
@@ -863,6 +867,18 @@ pub enum DeviceError {
     NoResponse(),
     #[termination(msg("Unknown response: {0:?} with length: {1:?}"))]
     UnknownResponse([u8; 8], usize),
+}
+
+impl From<HidError> for DeviceError {
+    fn from(e: HidError) -> Self {
+        Self::HidError(Arc::new(e))
+    }
+}
+
+impl From<io::Error> for DeviceError {
+    fn from(e: io::Error) -> Self {
+        Self::IoError(Arc::new(e))
+    }
 }
 
 impl DeviceError {
