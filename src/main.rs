@@ -305,114 +305,6 @@ fn set_system_mute(muted: bool) {
     }
 }
 
-/// Automatically switches the default Linux audio output sink when the headset powers on or off.
-#[cfg(target_os = "linux")]
-struct AudioSwitcher {
-    enabled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    fallback_sink: Option<String>,
-    previous_sink: Option<String>,
-    last_connected: Option<bool>,
-}
-
-#[cfg(target_os = "linux")]
-impl AudioSwitcher {
-    fn new(
-        enabled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        fallback_sink: Option<String>,
-    ) -> Self {
-        Self {
-            enabled,
-            fallback_sink,
-            previous_sink: None,
-            last_connected: None,
-        }
-    }
-
-    fn sync(&mut self, props: &hyper_headset::devices::DeviceProperties) {
-        use hyper_headset::{
-            debug_println, get_default_audio_sink, list_audio_sinks, set_default_audio_sink,
-        };
-        use std::sync::atomic::Ordering;
-
-        let Some(connected) = props.connected else {
-            return;
-        };
-        let was_connected = self.last_connected;
-        if was_connected == Some(connected) {
-            return;
-        }
-        self.last_connected = Some(connected);
-
-        if !self.enabled.load(Ordering::Relaxed) {
-            return;
-        }
-
-        let sinks = match list_audio_sinks() {
-            Ok(sinks) => sinks,
-            Err(e) => {
-                debug_println!("Auto-switch audio skipped (could not list sinks): {e}");
-                return;
-            }
-        };
-
-        let Some(headset_sink) = sinks.iter().find(|s| {
-            s.vendor_id == Some(props.vendor_id) && s.product_id == Some(props.product_id)
-        }) else {
-            debug_println!(
-                "Auto-switch audio: no sink matched USB {:04x}:{:04x}",
-                props.vendor_id,
-                props.product_id
-            );
-            return;
-        };
-
-        let current_default = get_default_audio_sink();
-
-        if connected {
-            if current_default.as_deref() != Some(headset_sink.name.as_str()) {
-                if let Some(current) = current_default {
-                    self.previous_sink = Some(current);
-                }
-                debug_println!(
-                    "Headset connected, switching audio to {}",
-                    headset_sink.name
-                );
-                if let Err(e) = set_default_audio_sink(&headset_sink.name) {
-                    eprintln!("Failed to switch audio to headset sink: {e}");
-                }
-            }
-        } else if current_default.as_deref() == Some(headset_sink.name.as_str()) {
-            let has_sink =
-                |name: &str| name != headset_sink.name && sinks.iter().any(|s| s.name == name);
-            let target = self
-                .fallback_sink
-                .as_deref()
-                .filter(|name| has_sink(name))
-                .or_else(|| self.previous_sink.as_deref().filter(|name| has_sink(name)))
-                .or_else(|| {
-                    sinks
-                        .iter()
-                        .find(|s| s.name != headset_sink.name)
-                        .map(|s| s.name.as_str())
-                });
-
-            if let Some(target) = target {
-                debug_println!("Headset disconnected, switching audio to {target}");
-                if let Err(e) = set_default_audio_sink(target) {
-                    eprintln!("Failed to switch audio to fallback sink: {e}");
-                }
-            } else {
-                debug_println!("Headset disconnected, no fallback audio sink available");
-            }
-        } else if was_connected.is_none() {
-            // Startup with headset already off: remember the current non-headset sink.
-            if let Some(current) = current_default {
-                self.previous_sink = Some(current);
-            }
-        }
-    }
-}
-
 /// What [`wait_for_command`] stopped waiting for.
 #[cfg(target_os = "linux")]
 enum Waited {
@@ -434,7 +326,7 @@ async fn wait_for_command(
     rx: &std::sync::mpsc::Receiver<hyper_headset::devices::DeviceEvent>,
     timeout: std::time::Duration,
     mut system_mute: Option<&mut SystemMute>,
-    audio_switcher: &mut AudioSwitcher,
+    audio_switcher: &mut hyper_headset::audio_switcher::AudioSwitcher,
     tray_handler: &status_tray::TrayHandler,
 ) -> Result<Waited, hyper_headset::devices::DeviceError> {
     use hyper_headset::debug_println;
@@ -481,6 +373,7 @@ async fn main() {
     use std::sync::{atomic::AtomicBool, mpsc, Arc};
     use std::time::Duration;
 
+    use hyper_headset::audio_switcher::AudioSwitcher;
     use hyper_headset::devices::{connect_compatible_device, DeviceEvent};
     use status_tray::{StatusTray, TrayHandler};
 

@@ -224,6 +224,10 @@ Options:
           Use verbose output
       --monochrome-icons
           Use the symbolic (monochrome) variants of the system tray icons
+      --auto-switch-audio [<auto-switch-audio>]
+          Automatically switch the default audio output when the headset connects or disconnects [default: false] [possible values: true, false]
+      --fallback-sink <SINK>
+          Audio output sink name to switch to when the headset disconnects (defaults to the previously active sink)
   -h, --help
           Print help
   -V, --version
