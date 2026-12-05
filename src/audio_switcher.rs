@@ -28,62 +28,45 @@ fn parse_hex_u16(raw: &str) -> Option<u16> {
 /// Parses the plain-text output of `LC_ALL=C pactl list sinks`.
 fn parse_pactl_sinks(output: &str) -> Vec<AudioSink> {
     let mut sinks = Vec::new();
-    let mut current_name: Option<String> = None;
-    let mut current_vid: Option<u16> = None;
-    let mut current_pid: Option<u16> = None;
-
-    let flush = |sinks: &mut Vec<AudioSink>,
-                 name: &mut Option<String>,
-                 vid: &mut Option<u16>,
-                 pid: &mut Option<u16>| {
-        if let Some(name) = name.take() {
-            sinks.push(AudioSink {
-                name,
-                vendor_id: vid.take(),
-                product_id: pid.take(),
-            });
-        } else {
-            *vid = None;
-            *pid = None;
-        }
-    };
+    let mut current: Option<AudioSink> = None;
 
     for line in output.lines() {
         if line.starts_with("Sink #") {
-            flush(
-                &mut sinks,
-                &mut current_name,
-                &mut current_vid,
-                &mut current_pid,
-            );
+            if let Some(sink) = current.take().filter(|s| !s.name.is_empty()) {
+                sinks.push(sink);
+            }
+            current = Some(AudioSink {
+                name: String::new(),
+                vendor_id: None,
+                product_id: None,
+            });
             continue;
         }
+        let Some(sink) = current.as_mut() else {
+            continue;
+        };
         let trimmed = line.trim();
         if let Some(name) = trimmed.strip_prefix("Name:") {
-            current_name = Some(name.trim().to_string());
+            sink.name = name.trim().to_string();
         } else if let Some(val) = trimmed.strip_prefix("device.vendor.id =") {
-            current_vid = parse_hex_u16(val);
+            sink.vendor_id = parse_hex_u16(val);
         } else if let Some(val) = trimmed.strip_prefix("device.product.id =") {
-            current_pid = parse_hex_u16(val);
-        } else if (current_vid.is_none() || current_pid.is_none())
-            && trimmed.starts_with("alsa.components =")
-        {
-            if let Some(val) = trimmed.strip_prefix("alsa.components =") {
-                if let Some(usb) = val.trim().trim_matches('"').strip_prefix("USB") {
-                    if let Some((v, p)) = usb.split_once(':') {
-                        current_vid = current_vid.or_else(|| parse_hex_u16(v));
-                        current_pid = current_pid.or_else(|| parse_hex_u16(p));
-                    }
-                }
+            sink.product_id = parse_hex_u16(val);
+        } else if let Some(val) = trimmed.strip_prefix("alsa.components =") {
+            if let Some((v, p)) = val
+                .trim()
+                .trim_matches('"')
+                .strip_prefix("USB")
+                .and_then(|usb| usb.split_once(':'))
+            {
+                sink.vendor_id = sink.vendor_id.or_else(|| parse_hex_u16(v));
+                sink.product_id = sink.product_id.or_else(|| parse_hex_u16(p));
             }
         }
     }
-    flush(
-        &mut sinks,
-        &mut current_name,
-        &mut current_vid,
-        &mut current_pid,
-    );
+    if let Some(sink) = current.filter(|s| !s.name.is_empty()) {
+        sinks.push(sink);
+    }
     sinks
 }
 
@@ -149,29 +132,41 @@ pub struct AudioSwitcher {
     fallback_sink: Option<String>,
     previous_sink: Option<String>,
     last_connected: Option<bool>,
+    last_enabled: bool,
 }
 
 impl AudioSwitcher {
     pub fn new(enabled: Arc<AtomicBool>, fallback_sink: Option<String>) -> Self {
+        let initial_enabled = enabled.load(Ordering::Relaxed);
         Self {
             enabled,
             fallback_sink,
             previous_sink: None,
             last_connected: None,
+            last_enabled: initial_enabled,
         }
+    }
+
+    /// Returns `true` if the tray toggle changed the enabled state since the last [`Self::sync`].
+    pub fn enabled_changed(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed) != self.last_enabled
     }
 
     pub fn sync(&mut self, props: &DeviceProperties) {
         let Some(connected) = props.connected else {
             return;
         };
+        let enabled = self.enabled.load(Ordering::Relaxed);
+        let just_enabled = enabled && !self.last_enabled;
+        self.last_enabled = enabled;
+
         let was_connected = self.last_connected;
-        if was_connected == Some(connected) {
+        if was_connected == Some(connected) && !just_enabled {
             return;
         }
         self.last_connected = Some(connected);
 
-        if !self.enabled.load(Ordering::Relaxed) {
+        if !enabled {
             return;
         }
 
@@ -232,8 +227,8 @@ impl AudioSwitcher {
             } else {
                 debug_println!("Headset disconnected, no fallback audio sink available");
             }
-        } else if was_connected.is_none() {
-            // Startup with headset already off: remember the current non-headset sink.
+        } else if was_connected.is_none() || just_enabled {
+            // Startup or re-enable with headset already off: remember the current non-headset sink.
             if let Some(current) = current_default {
                 self.previous_sink = Some(current);
             }

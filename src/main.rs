@@ -356,6 +356,8 @@ async fn wait_for_command(
             }
             audio_switcher.sync(&props);
             tray_handler.update(&props).await;
+        } else if audio_switcher.enabled_changed() {
+            audio_switcher.sync(&device.device_properties());
         }
         if outcome == ListenOutcome::Connected {
             debug_println!("Headset connected while listening, refreshing its state");
