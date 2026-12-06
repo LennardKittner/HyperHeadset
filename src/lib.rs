@@ -11,6 +11,9 @@ pub mod devices;
 pub mod eq;
 
 #[cfg(target_os = "linux")]
+pub mod audio_switcher;
+
+#[cfg(target_os = "linux")]
 pub mod bluetooth;
 
 #[cfg(target_os = "linux")]

@@ -1,4 +1,8 @@
-use std::sync::mpsc::Sender;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::Sender,
+    Arc,
+};
 
 use hyper_headset::devices::{format_int_value, DeviceEvent, DeviceProperties, PropertyType};
 use ksni::{
@@ -63,6 +67,7 @@ pub struct StatusTray {
     device_properties: Option<DeviceProperties>,
     update_sender: Sender<DeviceEvent>,
     monochrome_icons: bool,
+    auto_switch_audio: Arc<AtomicBool>,
     /// Target preset of an in-flight EQ switch, so the menu gives instant visual
     /// feedback before the main loop confirms the HID writes finished. Cleared once
     /// the target is confirmed active and synced.
@@ -71,13 +76,18 @@ pub struct StatusTray {
 }
 
 impl StatusTray {
-    pub fn new(update_sender: Sender<DeviceEvent>, monochrome_icons: bool) -> Self {
+    pub fn new(
+        update_sender: Sender<DeviceEvent>,
+        monochrome_icons: bool,
+        auto_switch_audio: Arc<AtomicBool>,
+    ) -> Self {
         let theme_name = linicon::get_system_theme();
         StatusTray {
             theme_name,
             device_properties: None,
             update_sender,
             monochrome_icons,
+            auto_switch_audio,
             #[cfg(feature = "eq-support")]
             pending_eq_transition: None,
         }
@@ -88,6 +98,14 @@ impl StatusTray {
             "application-exit-symbolic"
         } else {
             "application-exit"
+        }
+    }
+
+    fn auto_switch_label(&self) -> &'static str {
+        if self.auto_switch_audio.load(Ordering::Relaxed) {
+            "Auto-switch audio: on"
+        } else {
+            "Auto-switch audio: off"
         }
     }
 }
@@ -104,16 +122,17 @@ impl Tray for StatusTray {
     }
 
     fn tool_tip(&self) -> ToolTip {
+        let auto_switch_line = self.auto_switch_label();
         let Some(device_properties) = self.device_properties.as_ref() else {
             return ToolTip {
                 title: format!("HyperHeadset v{}", env!("CARGO_PKG_VERSION")),
-                description: NO_COMPATIBLE_DEVICE.to_string(),
+                description: format!("{NO_COMPATIBLE_DEVICE}\n{auto_switch_line}"),
                 icon_name: TrayBatteryIconState::NoDevice
                     .linux_icon_name(self.monochrome_icons, self.theme_name.as_ref()),
                 icon_pixmap: Vec::new(),
             };
         };
-        let description = if device_properties.connected.unwrap_or(false) {
+        let mut description = if device_properties.connected.unwrap_or(false) {
             device_properties
                 .to_string_with_padding(0)
                 .lines()
@@ -123,6 +142,10 @@ impl Tray for StatusTray {
         } else {
             HEADSET_NOT_CONNECTED.to_string()
         };
+        if !description.is_empty() {
+            description.push('\n');
+        }
+        description.push_str(auto_switch_line);
 
         ToolTip {
             title: device_properties
@@ -174,6 +197,14 @@ impl Tray for StatusTray {
                 ..Default::default()
             }
         };
+        let make_auto_switch = || StandardItem {
+            label: self.auto_switch_label().into(),
+            enabled: true,
+            activate: Box::new(|this: &mut StatusTray| {
+                this.auto_switch_audio.fetch_xor(true, Ordering::Relaxed);
+            }),
+            ..Default::default()
+        };
         let mut menu_items: Vec<MenuItem<Self>> = Vec::new();
 
         let Some(device_properties) = self.device_properties.as_ref() else {
@@ -186,6 +217,7 @@ impl Tray for StatusTray {
                 .into(),
             );
             menu_items.push(MenuItem::Separator);
+            menu_items.push(make_auto_switch().into());
             menu_items.push(make_about().into());
             menu_items.push(make_exit().into());
             return menu_items;
@@ -201,6 +233,7 @@ impl Tray for StatusTray {
                 .into(),
             );
             menu_items.push(MenuItem::Separator);
+            menu_items.push(make_auto_switch().into());
             menu_items.push(make_about().into());
             menu_items.push(make_exit().into());
             return menu_items;
@@ -418,6 +451,7 @@ impl Tray for StatusTray {
         }
 
         menu_items.push(MenuItem::Separator);
+        menu_items.push(make_auto_switch().into());
         menu_items.push(make_about().into());
         menu_items.push(make_exit().into());
         menu_items
