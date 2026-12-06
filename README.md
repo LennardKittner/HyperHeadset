@@ -262,6 +262,18 @@ You can contribute code or monitor packets using Wireshark or dnSpy from the Hyp
 Reverse engineering proprietary software may be restricted by its license agreement.
 Ensure you comply with relevant laws and regulations.
 
+### AI Policy
+
+I'm writing the codebase by hand, but contributors are welcome to use AI tools when working on PRs.
+
+However, **you are responsible for understanding and owning the code you submit**, regardless of whether it was written by you or generated with AI. 
+You should be able to explain your implementation, answer questions about it, and make changes based on review feedback.
+
+I generally discourage large, fully AI-generated PRs.
+They tend to require more review, discussion, and iteration before everyone is satisfied with the result.
+
+I'd much rather see smaller, focused PRs that are easy to understand, review, and iterate on.
+
 ### Verifying changes before submitting a PR
 
 ```sh
