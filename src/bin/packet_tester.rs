@@ -13,6 +13,10 @@ fn main() {
             Err(e) => println!("open {:#06x} failed: {e}", info.usage_page()),
         }
     }
+    if devs.is_empty() {
+        println!("No device found");
+        return;
+    }
 
     let steps = [
         "do nothing",
