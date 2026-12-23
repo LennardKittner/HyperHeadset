@@ -226,6 +226,7 @@ pub fn prep_for_parsing(input: &str) -> Vec<String> {
 }
 
 /// Meta information for the
+#[derive(PartialEq, Eq)]
 pub enum MetaInfo {
     None,
     NewSubscriber,

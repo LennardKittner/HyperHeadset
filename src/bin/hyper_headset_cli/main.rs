@@ -26,12 +26,13 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
     let mut std_in_reader = BufReader::new(tokio::io::stdin());
 
     let mut device = AsyncHeadset::from_sync_device(socket_handler.is_some(), previous_device);
+    let mut cli_subscriber = false;
     // Run tick loop while connected
     loop {
         let mut std_in_buffer = String::new();
-        let mut received_std_in = false;
         #[cfg(target_os = "linux")]
         if let Some(socket_handler) = &mut socket_handler {
+            use hyper_headset::arguments::MetaInfo;
             use tokio::{select, time};
 
             select! {
@@ -39,8 +40,45 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
                 socket_handler.handle_client_requests(&mut device).await;
             },
             _ = std_in_reader.read_line(&mut std_in_buffer) => {
-                received_std_in = true;
+                let arguments =
+                    match ApplicationArguments::try_parse_from(prep_for_parsing(&std_in_buffer)) {
+                        Ok(args) => args,
+                        Err(err) => {
+                            println!("{err}");
+                            continue;
+                        }
+                    };
+                let result = match handle_arguments_async(true, &arguments, &mut device).await {
+                    Ok((info, result)) => {
+                        if info == MetaInfo::NewSubscriber {
+                            cli_subscriber = !cli_subscriber;
+                        }
+                        result
+                    }
+                    Err(err) => format!("Err({err})"),
+                };
+                println!("{result}");
             },
+            _ = device.wait_for_update() => {
+                socket_handler
+                    .update_subscribers(
+                        &device
+                            .device_properties()
+                            .ok_or(hyper_headset::devices::DeviceError::NoDeviceFound()),
+                    )
+                    .await;
+                if cli_subscriber {
+                    let properties = device.device_properties().ok_or(hyper_headset::devices::DeviceError::NoDeviceFound());
+                    match properties {
+                        Ok(properties) => println!("{}", properties.to_json()),
+                        Err(e) => {
+                            let response = serde_json::to_string_pretty(&e)
+                                .unwrap_or("Serialization failed".to_string());
+                            eprintln!("{}", response);
+                        }
+                    }
+                }
+            }
             _ = time::sleep(refresh_interval) => {},
             }
         }
@@ -53,21 +91,6 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
             )
             .await
         );
-        if received_std_in {
-            let arguments =
-                match ApplicationArguments::try_parse_from(prep_for_parsing(&std_in_buffer)) {
-                    Ok(args) => args,
-                    Err(err) => {
-                        println!("{err}");
-                        continue;
-                    }
-                };
-            let result = match handle_arguments_async(true, &arguments, &mut device).await {
-                Ok((_, result)) => result,
-                Err(err) => format!("Err({err})"),
-            };
-            println!("{result}");
-        }
 
         // Per-tick EQ session work: pick up watcher changes, sync
         // active preset on reconnect.
