@@ -32,6 +32,7 @@ Both the CLI and tray applications are compatible with Linux, MacOS, and Windows
 - HyperX Cloud Flight Wireless
 - HyperX Cloud Alpha Wireless
 - [WIP] HyperX Cloud Mix 2 ([Test Branch](https://github.com/LennardKittner/HyperHeadset/tree/cloud_mix_2) [Give feedback](https://github.com/LennardKittner/HyperHeadset/issues/35))
+- [WIP] HyperX Cloud Core Wireless ([Test Branch](https://github.com/LennardKittner/HyperHeadset/tree/cloud-core) [Help add support](https://github.com/LennardKittner/HyperHeadset/issues/59))
 
 If your headset is not supported, feel free to open an issue; be sure to include the name, product ID, and vendor ID.
 
@@ -127,6 +128,7 @@ SUBSYSTEMS=="usb", ATTRS{idProduct}=="02cc", ATTRS{idVendor}=="03f0", MODE="0666
 SUBSYSTEMS=="usb", ATTRS{idProduct}=="0e90", ATTRS{idVendor}=="03f0", MODE="0666"
 SUBSYSTEMS=="usb", ATTRS{idProduct}=="1749", ATTRS{idVendor}=="0951", MODE="0666"
 SUBSYSTEMS=="usb", ATTRS{idProduct}=="16c4", ATTRS{idVendor}=="0951", MODE="0666"
+SUBSYSTEMS=="usb", ATTRS{idProduct}=="1723", ATTRS{idVendor}=="0951", MODE="0666"
 
 KERNEL=="hidraw*", ATTRS{idProduct}=="0d93", ATTRS{idVendor}=="03f0", MODE="0666"
 KERNEL=="hidraw*", ATTRS{idProduct}=="018b", ATTRS{idVendor}=="03f0", MODE="0666"
@@ -146,6 +148,7 @@ KERNEL=="hidraw*", ATTRS{idProduct}=="02cc", ATTRS{idVendor}=="03f0", MODE="0666
 KERNEL=="hidraw*", ATTRS{idProduct}=="0e90", ATTRS{idVendor}=="03f0", MODE="0666"
 KERNEL=="hidraw*", ATTRS{idProduct}=="1749", ATTRS{idVendor}=="0951", MODE="0666"
 KERNEL=="hidraw*", ATTRS{idProduct}=="16c4", ATTRS{idVendor}=="0951", MODE="0666"
+KERNEL=="hidraw*", ATTRS{idProduct}=="1723", ATTRS{idVendor}=="0951", MODE="0666"
 ```
 
 Once created, replug the wireless dongle or run `sudo udevadm control --reload-rules && sudo udevadm trigger`.
@@ -221,6 +224,10 @@ Options:
           Use verbose output
       --monochrome-icons
           Use the symbolic (monochrome) variants of the system tray icons
+      --auto-switch-audio [<auto-switch-audio>]
+          Automatically switch the default audio output when the headset connects or disconnects [default: false] [possible values: true, false]
+      --fallback-sink <SINK>
+          Audio output sink name to switch to when the headset disconnects (defaults to the previously active sink)
   -h, --help
           Print help
   -V, --version
@@ -258,6 +265,18 @@ You can contribute code or monitor packets using Wireshark or dnSpy from the Hyp
 
 Reverse engineering proprietary software may be restricted by its license agreement.
 Ensure you comply with relevant laws and regulations.
+
+### AI Policy
+
+I'm writing the codebase by hand, but contributors are welcome to use AI tools when working on PRs.
+
+However, **you are responsible for understanding and owning the code you submit**, regardless of whether it was written by you or generated with AI. 
+You should be able to explain your implementation, answer questions about it, and make changes based on review feedback.
+
+I generally discourage large, fully AI-generated PRs.
+They tend to require more review, discussion, and iteration before everyone is satisfied with the result.
+
+I'd much rather see smaller, focused PRs that are easy to understand, review, and iterate on.
 
 ### Verifying changes before submitting a PR
 

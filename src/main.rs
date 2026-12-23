@@ -201,20 +201,152 @@ fn main() {
 // - README
 // - decide what should be pub and what pub(crate)
 // - update subscriber in cli
+// - let main app take the same args as cli to allow chaining of initial state
+
+/// How long to wait for the system mute to follow the first MicMute press before deciding that
+/// nothing handles the key.
+#[cfg(target_os = "linux")]
+const MIC_MUTE_KEY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Makes the system mute follow the headset's by pressing MicMute, for `--press-mute-key`.
+#[cfg(target_os = "linux")]
+struct SystemMute {
+    enigo: enigo::Enigo,
+    /// Whether pressing MicMute changes the system mute, found out on the first press. It
+    /// doesn't where nothing handles the key (e.g. Hyprland without a bind for it).
+    key_sets_mute: Option<bool>,
+}
+
+#[cfg(target_os = "linux")]
+impl SystemMute {
+    fn new(enigo: enigo::Enigo) -> Self {
+        Self {
+            enigo,
+            key_sets_mute: None,
+        }
+    }
+
+    /// Makes the system mute follow the headset's after it changed from `was_muted` to `muted`.
+    fn sync(&mut self, was_muted: Option<bool>, muted: Option<bool>) {
+        use hyper_headset::{debug_println, is_default_microphone_muted};
+
+        let (Some(was_muted), Some(muted)) = (was_muted, muted) else {
+            return;
+        };
+        if was_muted == muted {
+            return;
+        }
+        if self.key_sets_mute == Some(false) {
+            // The key can't flip the system mute here, so pressing it is always safe, and apps
+            // bound to it (e.g. Discord) still see every change. Set the system mute directly.
+            debug_println!(
+                "Headset mute changed to {muted}, pressing MicMute and setting the system mute"
+            );
+            self.press_key();
+            set_system_mute(muted);
+            return;
+        }
+        // MicMute toggles the system mute, and some headsets (e.g. Cloud Alpha Wireless) follow
+        // the system mute. Pressing it when the system already matches would flip the headset and
+        // they'd keep toggling each other, so only press it to fix a mismatch. The key is still
+        // used (rather than muting directly) so desktops like KDE update their own mute state,
+        // tray icon and OSD.
+        if is_default_microphone_muted() == Some(muted) {
+            return;
+        }
+        debug_println!("Headset mute changed to {muted}, pressing MicMute");
+        self.press_key();
+        if self.key_sets_mute.is_none() {
+            self.key_sets_mute = system_mute_follows(muted);
+            if self.key_sets_mute == Some(false) {
+                debug_println!(
+                    "MicMute didn't change the system mute, setting it directly from now on"
+                );
+                set_system_mute(muted);
+            }
+        }
+    }
+
+    fn press_key(&mut self) {
+        use enigo::{Direction, Key, Keyboard};
+
+        if let Err(e) = self.enigo.key(Key::MicMute, Direction::Click) {
+            eprintln!("Failed to press key on mute: {e}");
+        }
+    }
+}
+
+/// Waits up to [`MIC_MUTE_KEY_TIMEOUT`] for the system mute to become `muted`. Returns `None` if
+/// `pactl` couldn't tell.
+#[cfg(target_os = "linux")]
+fn system_mute_follows(muted: bool) -> Option<bool> {
+    use hyper_headset::is_default_microphone_muted;
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + MIC_MUTE_KEY_TIMEOUT;
+    let mut answered = false;
+    loop {
+        match is_default_microphone_muted() {
+            Some(system_muted) if system_muted == muted => return Some(true),
+            Some(_) => answered = true,
+            None => (),
+        }
+        if Instant::now() >= deadline {
+            return answered.then_some(false);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn set_system_mute(muted: bool) {
+    if let Err(e) = hyper_headset::set_default_microphone_mute(muted) {
+        eprintln!("Failed to set the system mute: {e}");
+    }
+}
+
+/// Applies a device state update to the system mute, audio switcher, tray and socket subscribers.
+#[cfg(target_os = "linux")]
+async fn sync_device_state(
+    props: Option<&hyper_headset::devices::DeviceProperties>,
+    muted: &mut Option<bool>,
+    system_mute: &mut Option<SystemMute>,
+    audio_switcher: &mut hyper_headset::audio_switcher::AudioSwitcher,
+    tray_handler: &status_tray::TrayHandler,
+    socket_handler: Option<&hyper_headset::socket_server::SocketHandler>,
+) {
+    let status = if let Some(props) = props {
+        if let Some(system_mute) = system_mute.as_mut() {
+            system_mute.sync(*muted, props.muted);
+        }
+        *muted = props.muted;
+        audio_switcher.sync(props);
+        tray_handler.update(props).await;
+        Ok(props.clone())
+    } else {
+        *muted = None;
+        tray_handler.clear_state().await;
+        Err(hyper_headset::devices::DeviceError::NoDeviceFound())
+    };
+    if let Some(socket_handler) = socket_handler {
+        socket_handler.update_subscribers(&status).await;
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
 async fn main() {
     use clap::ArgAction;
     use clap::{Arg, Command};
-    use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+    use enigo::{Enigo, Settings};
     use hyper_headset::async_device::AsyncHeadset;
+    use hyper_headset::audio_switcher::AudioSwitcher;
     use hyper_headset::devices::DeviceError;
     use hyper_headset::socket_server::SocketHandler;
+    use status_tray::{StatusTray, TrayHandler};
+    use std::sync::{Arc, atomic::AtomicBool};
     use std::time::Duration;
     use tokio::sync::mpsc;
-
-    use status_tray::{StatusTray, TrayHandler};
 
     if let Ok(name) = std::env::current_exe()
         && let Some(name) = name.to_str()
@@ -266,12 +398,31 @@ async fn main() {
             .required(false)
             .help("Use the symbolic (monochrome) variants of the system tray icons")
         )
+        .arg(
+            Arg::new("auto-switch-audio")
+                .long("auto-switch-audio")
+                .alias("auto_switch_audio")
+                .required(false)
+                .help("Automatically switch the default audio output when the headset connects or disconnects")
+                .default_value("false")
+                .default_missing_value("true")
+                .num_args(0..=1)
+                .value_parser(clap::value_parser!(bool)),
+        )
+        .arg(
+            Arg::new("fallback-sink")
+                .long("fallback-sink")
+                .alias("fallback_sink")
+                .required(false)
+                .help("Audio output sink name to switch to when the headset disconnects (defaults to the previously active sink)")
+                .value_name("SINK"),
+        )
         .get_matches();
 
     let press_mute_key = *matches.get_one::<bool>("press-mute-key").unwrap_or(&true);
-    let mut enigo = if press_mute_key {
+    let mut system_mute = if press_mute_key {
         match Enigo::new(&Settings::default()) {
-            Ok(enigo) => Some(enigo),
+            Ok(enigo) => Some(SystemMute::new(enigo)),
             Err(e) => {
                 eprintln!("Virtual mute key failed to initialize: {e}");
                 None
@@ -282,12 +433,24 @@ async fn main() {
     };
     VERBOSE.set(matches.get_flag("verbose")).unwrap();
     let monochrome_icons = matches.get_flag("monochrome_icons");
+    let auto_switch_enabled = Arc::new(AtomicBool::new(
+        *matches
+            .get_one::<bool>("auto-switch-audio")
+            .unwrap_or(&false),
+    ));
+    let fallback_sink = matches.get_one::<String>("fallback-sink").cloned();
+    let mut audio_switcher = AudioSwitcher::new(Arc::clone(&auto_switch_enabled), fallback_sink);
 
     let refresh_interval = *matches.get_one::<u64>("refresh-interval").unwrap_or(&3);
     let refresh_interval = Duration::from_secs(refresh_interval);
 
     let (tray_sender, mut tray_receiver) = mpsc::channel(CHANNEL_BUFFER_SIZE);
-    let tray_handler = match TrayHandler::new(StatusTray::new(tray_sender, monochrome_icons)).await
+    let tray_handler = match TrayHandler::new(StatusTray::new(
+        tray_sender,
+        monochrome_icons,
+        Arc::clone(&auto_switch_enabled),
+    ))
+    .await
     {
         Ok(tray) => tray,
         Err(e) => {
@@ -313,25 +476,14 @@ async fn main() {
 
     let mut device = AsyncHeadset::new(socket_handler.is_some() || !allow_socket);
     let mut muted: Option<bool> = None;
+    // Poll for tray-toggled audio switch changes without starving the other branches.
+    let mut state_interval = time::interval_at(
+        time::Instant::now() + Duration::from_millis(100),
+        Duration::from_millis(100),
+    );
 
     // Run tick loop while connected
     loop {
-        if let Some(Some(mute_state)) = device
-            .device_properties()
-            .map(|properteis| properteis.muted)
-        {
-            if let Some(muted) = &mut muted {
-                if *muted != mute_state
-                    && let Some(enigo) = &mut enigo
-                    && let Err(e) = enigo.key(Key::MicMute, Direction::Click)
-                {
-                    eprintln!("Failed to press key on mute: {e}");
-                }
-                *muted = mute_state;
-            };
-            muted = Some(mute_state);
-        }
-
         // Process tray device commands
         // with the default refresh_interval the state is only actively queried every 3min
         // querying the device too frequently can lead to instability
@@ -340,37 +492,104 @@ async fn main() {
             select! {
                 _ = tray_receiver.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE) => {
                     let _ = device.try_apply(buffer).await;
+                    sync_device_state(
+                        device.device_properties().as_ref(),
+                        &mut muted,
+                        &mut system_mute,
+                        &mut audio_switcher,
+                        &tray_handler,
+                        Some(socket_handler),
+                    ).await;
                 }
                 _ = socket_handler.recv_client_commands() => {
                     socket_handler.handle_client_requests(&mut device).await;
+                    sync_device_state(
+                        device.device_properties().as_ref(),
+                        &mut muted,
+                        &mut system_mute,
+                        &mut audio_switcher,
+                        &tray_handler,
+                        Some(socket_handler),
+                    ).await;
                 }
                 _ = device.wait_for_update() => {
-                    let properties = device
-                        .device_properties()
-                        .ok_or_else(DeviceError::NoDeviceFound);
-                    socket_handler.update_subscribers(&properties).await;
-                    if let Ok(properties) = properties {
-                        tray_handler.update(&properties).await;
-                    } else {
-                        tray_handler.clear_state().await;
+                    sync_device_state(
+                        device.device_properties().as_ref(),
+                        &mut muted,
+                        &mut system_mute,
+                        &mut audio_switcher,
+                        &tray_handler,
+                        Some(socket_handler),
+                    ).await;
+                }
+                //TODO: difference between state_interval and timeout
+                _ = state_interval.tick() => {
+                    if audio_switcher.enabled_changed() {
+                        sync_device_state(
+                            device.device_properties().as_ref(),
+                            &mut muted,
+                            &mut system_mute,
+                            &mut audio_switcher,
+                            &tray_handler,
+                            Some(socket_handler),
+                        ).await;
                     }
                 }
                 _ = time::sleep(refresh_interval) => {
+                    sync_device_state(
+                        device.device_properties().as_ref(),
+                        &mut muted,
+                        &mut system_mute,
+                        &mut audio_switcher,
+                        &tray_handler,
+                        Some(socket_handler),
+                    ).await;
                 }
             }
         } else {
             select! {
                 _ = tray_receiver.recv_many(&mut buffer, CHANNEL_BUFFER_SIZE) => {
                     let _ = device.try_apply(buffer).await;
+                    sync_device_state(
+                        device.device_properties().as_ref(),
+                        &mut muted,
+                        &mut system_mute,
+                        &mut audio_switcher,
+                        &tray_handler,
+                        None,
+                    ).await;
                 }
                 _ = device.wait_for_update() => {
-                    if let Some(properties) = device.device_properties() {
-                        tray_handler.update(&properties).await;
-                    } else {
-                        tray_handler.clear_state().await;
+                    sync_device_state(
+                        device.device_properties().as_ref(),
+                        &mut muted,
+                        &mut system_mute,
+                        &mut audio_switcher,
+                        &tray_handler,
+                        None,
+                    ).await;
+                }
+                _ = state_interval.tick() => {
+                    if audio_switcher.enabled_changed() {
+                        sync_device_state(
+                            device.device_properties().as_ref(),
+                            &mut muted,
+                            &mut system_mute,
+                            &mut audio_switcher,
+                            &tray_handler,
+                            None,
+                        ).await;
                     }
                 }
                 _ = time::sleep(refresh_interval) => {
+                    sync_device_state(
+                        device.device_properties().as_ref(),
+                        &mut muted,
+                        &mut system_mute,
+                        &mut audio_switcher,
+                        &tray_handler,
+                        None,
+                    ).await;
                 }
             }
         }

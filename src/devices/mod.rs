@@ -31,7 +31,12 @@ use std::{
 use thistermination::TerminationFull;
 
 const PASSIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(100);
+#[cfg(target_os = "windows")]
 const ACTIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(200);
+//pub const RESPONSE_DELAY: Duration = Duration::from_millis(50);
+const LATE_REPLY_TIME_OUT: Duration = Duration::from_millis(200);
+// Upper bound so a device that never stops sending can't stall an active refresh.
+const MAX_LATE_READS: usize = 8;
 
 pub fn format_int_value(value: u8, suffix: &str) -> String {
     if value == 0 && suffix == "min" {
@@ -145,6 +150,19 @@ impl Headset {
             Headset::Bluetooth(bt) => bt.refresh(),
             #[cfg(target_os = "linux")]
             Headset::SocketClient(socket_client) => socket_client.refresh(),
+        }
+    }
+
+    /// Waits up to `timeout` for reports the headset sends on its own and applies them, without
+    /// querying it. Only call this when `allow_passive_refresh` is true.
+    pub fn listen(&mut self, timeout: Duration) -> Result<ListenOutcome, DeviceError> {
+        match self {
+            Headset::Hid(device) => device.listen_for_updates(timeout),
+            #[cfg(target_os = "linux")]
+            Headset::Bluetooth(_) => Ok(ListenOutcome::Nothing),
+            //TODO: or handle
+            #[cfg(target_os = "linux")]
+            Headset::SocketClient(_) => Ok(ListenOutcome::Nothing),
         }
     }
 
@@ -893,6 +911,18 @@ impl DeviceError {
     }
 }
 
+/// What a listen for reports the headset sends on its own picked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenOutcome {
+    /// No reports arrived.
+    Nothing,
+    /// Reports arrived and were applied.
+    Updated,
+    /// Reports arrived and were applied, and one said the headset just connected, so the state
+    /// should be actively refreshed.
+    Connected,
+}
+
 #[derive(Debug, Clone)]
 pub enum DeviceEvent {
     BatterLevel(u8),
@@ -1184,6 +1214,36 @@ pub trait Device {
         self.get_event_from_device_response(&buf)
     }
 
+    /// Like `wait_for_updates`, but after the first report also reads every report already
+    /// queued. Reading only one report per tick lets a backlog build up, and acting on stale
+    /// mute reports flips the system mute back and forth.
+    ///
+    /// Fails only if the first read fails (e.g. the dongle was unplugged). A failure after that
+    /// returns the reports read so far; the next call reports the error.
+    fn drain_updates(&mut self, duration: Duration) -> Result<Vec<DeviceEvent>, DeviceError> {
+        // Upper bound so a device that never stops sending can't stall the tick loop.
+        const MAX_REPORTS: usize = 64;
+        let mut events = Vec::new();
+        let mut timeout = duration.as_millis() as i32;
+        for _ in 0..MAX_REPORTS {
+            let mut buf = self.get_response_buffer();
+            match self
+                .get_device_state()
+                .hid_device
+                .read_timeout(&mut buf[..], timeout)
+            {
+                Ok(res) if res > 0 => events.extend(
+                    self.get_event_from_device_response(&buf)
+                        .unwrap_or_default(),
+                ),
+                Err(error) if events.is_empty() => return Err(error.into()),
+                _ => break,
+            }
+            timeout = 0;
+        }
+        Ok(events)
+    }
+
     fn get_query_packets(&self) -> Vec<Vec<u8>> {
         vec![
             self.get_wireless_connected_status_packet(),
@@ -1207,6 +1267,30 @@ pub trait Device {
         .collect()
     }
 
+    /// Applies every report that has arrived during an active refresh and returns whether
+    /// there were any. A report needn't answer the latest query: replies can be late, and
+    /// reports caused by another process using the headset arrive here too.
+    fn read_query_replies(
+        &mut self,
+        timeout: Duration,
+        connected_status_packet_present: bool,
+    ) -> bool {
+        let events = self.drain_updates(timeout).unwrap_or_default();
+        for event in &events {
+            self.get_device_state_mut().update_self_with_event(event);
+        }
+        // Anything beyond a connected-status reply (if the device is queried for one) is
+        // evidence this connection gets real responses to the rest, so refreshes stay
+        // worthwhile after an EQ write.
+        if events.iter().any(|event| {
+            !connected_status_packet_present || !matches!(event, DeviceEvent::WirelessConnected(_))
+        }) {
+            self.get_device_state_mut()
+                .non_connected_query_ever_answered = true;
+        }
+        !events.is_empty()
+    }
+
     /// Refreshes the state by querying all available information
     fn active_refresh_state(&mut self) -> Result<(), DeviceError> {
         let packets = self.get_query_packets();
@@ -1220,28 +1304,30 @@ pub trait Device {
         self.execute_headset_specific_functionality()?;
 
         let mut responded = false;
-        for (i, packet) in packets.into_iter().enumerate() {
+        for packet in packets {
             self.prepare_write();
             debug_println!("Write packet: {packet:?}");
             self.write_hid_report(&packet)?;
-            if let Some(events) = self.wait_for_updates(ACTIVE_REFRESH_TIME_OUT) {
-                for event in events {
-                    self.get_device_state_mut().update_self_with_event(&event);
-                }
-                responded = true;
-                // Anything answering beyond the connected-status query (if any) is
-                // evidence this connection gets real responses to the rest, so refreshes
-                // stay worthwhile after an EQ write.
-                if i > 0 || !connected_status_packet_present {
-                    self.get_device_state_mut()
-                        .non_connected_query_ever_answered = true;
-                }
-            }
+            responded |=
+                self.read_query_replies(Duration::from_secs(1), connected_status_packet_present);
             if !matches!(
                 self.get_device_state().device_properties.connected,
                 Some(true)
             ) {
                 break;
+            }
+        }
+        // Replies still on their way when the loop ends, e.g. the last query's when
+        // another report was queued ahead of it: read until the headset goes quiet.
+        if matches!(
+            self.get_device_state().device_properties.connected,
+            Some(true)
+        ) {
+            for _ in 0..MAX_LATE_READS {
+                if !self.read_query_replies(LATE_REPLY_TIME_OUT, connected_status_packet_present) {
+                    break;
+                }
+                responded = true;
             }
         }
         self.get_device_state_mut().active_refresh_attempted = true;
@@ -1254,40 +1340,50 @@ pub trait Device {
     }
 
     /// Refreshes the state by listening for events
-    /// Only the battery level is actively queried because it is not communicated by the device on its own
+    /// Also does an active refresh on new connections
     fn passive_refresh_state(&mut self) -> Result<(), DeviceError> {
         let mut request_active_refresh = false;
-        if self.allow_passive_refresh()
-            && let Some(events) = self.wait_for_updates(PASSIVE_REFRESH_TIME_OUT)
-        {
-            for event in events {
-                // Some headsets send this if they just turned on so we should refresh the
-                // state
-                if matches!(event, DeviceEvent::WirelessConnected(true)) {
-                    request_active_refresh = true;
-                }
-                self.get_device_state_mut().update_self_with_event(&event);
-            }
-        }
-        if let Some(batter_packet) = self.get_battery_packet() {
-            self.prepare_write();
-            self.write_hid_report(&batter_packet)?;
-            if let Some(events) = self.wait_for_updates(ACTIVE_REFRESH_TIME_OUT) {
-                for event in events {
-                    // Some headsets send this if they just turned on so we should refresh the
-                    // state
-                    if matches!(event, DeviceEvent::WirelessConnected(true)) {
-                        request_active_refresh = true;
-                    }
-                    self.get_device_state_mut().update_self_with_event(&event);
-                }
-            }
+        if self.allow_passive_refresh() {
+            let events = self
+                .drain_updates(PASSIVE_REFRESH_TIME_OUT)
+                .unwrap_or_default();
+            request_active_refresh |= self.apply_events(&events);
         }
         if request_active_refresh {
             self.active_refresh_state()?;
         }
 
         Ok(())
+    }
+
+    /// Waits up to `timeout` for reports the device sends on its own (e.g. when the mute button
+    /// is pressed) and applies them, without querying the device. If a report says the device
+    /// just connected, it returns `ListenOutcome::Connected` and leaves the active refresh to
+    /// the caller.
+    /// Read errors are returned rather than treated as "no reports": a failed read returns
+    /// immediately, so the caller's listen loop would otherwise spin once the device is gone.
+    fn listen_for_updates(&mut self, timeout: Duration) -> Result<ListenOutcome, DeviceError> {
+        let events = self.drain_updates(timeout)?;
+        Ok(if self.apply_events(&events) {
+            ListenOutcome::Connected
+        } else if events.is_empty() {
+            ListenOutcome::Nothing
+        } else {
+            ListenOutcome::Updated
+        })
+    }
+
+    /// Applies `events` to the state. Returns whether the state should be actively refreshed.
+    fn apply_events(&mut self, events: &[DeviceEvent]) -> bool {
+        let mut request_active_refresh = false;
+        for event in events {
+            // Some headsets send this if they just turned on so we should refresh the state
+            if matches!(event, DeviceEvent::WirelessConnected(true)) {
+                request_active_refresh = true;
+            }
+            self.get_device_state_mut().update_self_with_event(event);
+        }
+        request_active_refresh
     }
 
     fn try_apply(&mut self, command: DeviceEvent) -> Result<(), String> {
