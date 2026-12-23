@@ -5,7 +5,7 @@ use std::io;
 use std::time::Duration;
 
 use clap::Parser;
-use hyper_headset::arguments::{handle_arguments_async, prep_for_parsing};
+use hyper_headset::arguments::{MetaInfo, handle_arguments_async, prep_for_parsing};
 use hyper_headset::async_device::AsyncHeadset;
 use hyper_headset::devices::Headset;
 use hyper_headset::{
@@ -14,8 +14,45 @@ use hyper_headset::{
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+/// handle commands received via std in and print the answer
+async fn handle_std_in(input: &str, device: &mut AsyncHeadset, cli_subscriber: &mut bool) {
+    let arguments = match ApplicationArguments::try_parse_from(prep_for_parsing(input)) {
+        Ok(args) => args,
+        Err(err) => {
+            println!("{err}");
+            return;
+        }
+    };
+    let result = match handle_arguments_async(true, &arguments, device).await {
+        Ok((info, result)) => {
+            if info == MetaInfo::NewSubscriber {
+                *cli_subscriber = !*cli_subscriber;
+            }
+            result
+        }
+        Err(err) => format!("Err({err})"),
+    };
+    println!("{result}");
+}
+
+/// print updated state
+fn update_cli_subscriber(device: &mut AsyncHeadset) {
+    let properties = device
+        .device_properties()
+        .ok_or(hyper_headset::devices::DeviceError::NoDeviceFound());
+    match properties {
+        Ok(properties) => println!("{}", properties.to_json()),
+        Err(e) => {
+            let response =
+                serde_json::to_string_pretty(&e).unwrap_or("Serialization failed".to_string());
+            eprintln!("{}", response);
+        }
+    }
+}
+
 async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
     use hyper_headset::socket_server::SocketHandler;
+    use tokio::{select, time};
 
     #[cfg(target_os = "linux")]
     let mut socket_handler = if !SocketHandler::socket_present() {
@@ -32,32 +69,12 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
         let mut std_in_buffer = String::new();
         #[cfg(target_os = "linux")]
         if let Some(socket_handler) = &mut socket_handler {
-            use hyper_headset::arguments::MetaInfo;
-            use tokio::{select, time};
-
             select! {
             _ = socket_handler.recv_client_commands() => {
                 socket_handler.handle_client_requests(&mut device).await;
             },
             _ = std_in_reader.read_line(&mut std_in_buffer) => {
-                let arguments =
-                    match ApplicationArguments::try_parse_from(prep_for_parsing(&std_in_buffer)) {
-                        Ok(args) => args,
-                        Err(err) => {
-                            println!("{err}");
-                            continue;
-                        }
-                    };
-                let result = match handle_arguments_async(true, &arguments, &mut device).await {
-                    Ok((info, result)) => {
-                        if info == MetaInfo::NewSubscriber {
-                            cli_subscriber = !cli_subscriber;
-                        }
-                        result
-                    }
-                    Err(err) => format!("Err({err})"),
-                };
-                println!("{result}");
+                handle_std_in(&std_in_buffer, &mut device, &mut cli_subscriber).await;
             },
             _ = device.wait_for_update() => {
                 socket_handler
@@ -68,15 +85,19 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
                     )
                     .await;
                 if cli_subscriber {
-                    let properties = device.device_properties().ok_or(hyper_headset::devices::DeviceError::NoDeviceFound());
-                    match properties {
-                        Ok(properties) => println!("{}", properties.to_json()),
-                        Err(e) => {
-                            let response = serde_json::to_string_pretty(&e)
-                                .unwrap_or("Serialization failed".to_string());
-                            eprintln!("{}", response);
-                        }
-                    }
+                    update_cli_subscriber(&mut device);
+                }
+            }
+            _ = time::sleep(refresh_interval) => {},
+            }
+        } else {
+            select! {
+            _ = std_in_reader.read_line(&mut std_in_buffer) => {
+                handle_std_in(&std_in_buffer, &mut device, &mut cli_subscriber).await;
+            },
+            _ = device.wait_for_update() => {
+                if cli_subscriber {
+                    update_cli_subscriber(&mut device);
                 }
             }
             _ = time::sleep(refresh_interval) => {},
@@ -84,13 +105,19 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
         }
 
         #[cfg(not(target_os = "linux"))]
-        debug_log_error!(
-            tokio::time::timeout(
-                refresh_interval,
-                std_in_reader.read_line(&mut std_in_buffer),
-            )
-            .await
-        );
+        {
+            select! {
+            _ = std_in_reader.read_line(&mut std_in_buffer) => {
+                handle_std_in(&std_in_buffer, &mut device, &mut cli_subscriber).await;
+            },
+            _ = device.wait_for_update() => {
+                if cli_subscriber {
+                    update_cli_subscriber(&mut device);
+                }
+            }
+            _ = time::sleep(refresh_interval) => {},
+            }
+        }
 
         // Per-tick EQ session work: pick up watcher changes, sync
         // active preset on reconnect.

@@ -200,7 +200,6 @@ fn main() {
 // - test on windows / linux
 // - README
 // - decide what should be pub and what pub(crate)
-// - update subscriber in cli
 // - let main app take the same args as cli to allow chaining of initial state
 
 /// How long to wait for the system mute to follow the first MicMute press before deciding that
