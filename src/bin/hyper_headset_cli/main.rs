@@ -1,7 +1,7 @@
 #[cfg(feature = "eq-editor")]
 mod eq_editor;
 
-use std::io;
+use std::io::{self, Write};
 use std::time::Duration;
 
 use clap::Parser;
@@ -16,6 +16,11 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// handle commands received via std in and print the answer
 async fn handle_std_in(input: &str, device: &mut AsyncHeadset, cli_subscriber: &mut bool) {
+    if input.trim().is_empty() {
+        print!("> ");
+        let _ = std::io::stdout().flush();
+        return;
+    }
     let arguments = match ApplicationArguments::try_parse_from_with(
         ArgumentSet::Server,
         &device.device_properties(),
@@ -23,7 +28,8 @@ async fn handle_std_in(input: &str, device: &mut AsyncHeadset, cli_subscriber: &
     ) {
         Ok(args) => args,
         Err(err) => {
-            println!("{}", err.to_string().trim());
+            print!("{}\n> ", err.to_string().trim());
+            let _ = std::io::stdout().flush();
             return;
         }
     };
@@ -36,7 +42,8 @@ async fn handle_std_in(input: &str, device: &mut AsyncHeadset, cli_subscriber: &
         }
         Err(err) => err.to_string(),
     };
-    println!("{}", result.trim());
+    print!("{}\n> ", result.trim());
+    let _ = std::io::stdout().flush();
 }
 
 /// print updated state
@@ -68,6 +75,9 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
 
     let mut device = AsyncHeadset::from_sync_device(socket_handler.is_some(), previous_device);
     let mut cli_subscriber = false;
+
+    print!("> ");
+    let _ = std::io::stdout().flush();
     // Run tick loop while connected
     loop {
         let mut std_in_buffer = String::new();
