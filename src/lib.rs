@@ -5,9 +5,9 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::{io, process::Command};
 
-use dialog::DialogBox;
 #[cfg(all(target_os = "linux", feature = "eq-editor"))]
 use dialog::Choice;
+use dialog::DialogBox;
 
 pub mod devices;
 #[cfg(feature = "eq-support")]

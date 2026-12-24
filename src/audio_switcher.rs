@@ -1,8 +1,8 @@
 use std::io;
 use std::process::Command;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 use crate::debug_println;
@@ -52,16 +52,15 @@ fn parse_pactl_sinks(output: &str) -> Vec<AudioSink> {
             sink.vendor_id = parse_hex_u16(val);
         } else if let Some(val) = trimmed.strip_prefix("device.product.id =") {
             sink.product_id = parse_hex_u16(val);
-        } else if let Some(val) = trimmed.strip_prefix("alsa.components =") {
-            if let Some((v, p)) = val
+        } else if let Some(val) = trimmed.strip_prefix("alsa.components =")
+            && let Some((v, p)) = val
                 .trim()
                 .trim_matches('"')
                 .strip_prefix("USB")
                 .and_then(|usb| usb.split_once(':'))
-            {
-                sink.vendor_id = sink.vendor_id.or_else(|| parse_hex_u16(v));
-                sink.product_id = sink.product_id.or_else(|| parse_hex_u16(p));
-            }
+        {
+            sink.vendor_id = sink.vendor_id.or_else(|| parse_hex_u16(v));
+            sink.product_id = sink.product_id.or_else(|| parse_hex_u16(p));
         }
     }
     if let Some(sink) = current.filter(|s| !s.name.is_empty()) {
@@ -112,14 +111,13 @@ fn set_default_audio_sink(sink_name: &str) -> io::Result<()> {
     if let Ok(output) = Command::new("pactl")
         .args(["list", "short", "sink-inputs"])
         .output()
+        && output.status.success()
     {
-        if output.status.success() {
-            for line in String::from_utf8_lossy(&output.stdout).lines() {
-                if let Some(index) = line.split_whitespace().next() {
-                    let _ = Command::new("pactl")
-                        .args(["move-sink-input", index, sink_name])
-                        .status();
-                }
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some(index) = line.split_whitespace().next() {
+                let _ = Command::new("pactl")
+                    .args(["move-sink-input", index, sink_name])
+                    .status();
             }
         }
     }

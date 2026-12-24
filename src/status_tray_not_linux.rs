@@ -1,22 +1,22 @@
 use std::{
     collections::HashMap,
-    sync::{mpsc::Sender, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc::Sender},
 };
 
-use hyper_headset::devices::{format_int_value, DeviceEvent, DeviceProperties, PropertyType};
+use hyper_headset::devices::{DeviceEvent, DeviceProperties, PropertyType, format_int_value};
 #[cfg(target_os = "windows")]
 use image::{Rgba, RgbaImage};
 #[cfg(target_os = "windows")]
 use tray_icon::menu::CheckMenuItem;
 use tray_icon::{
-    menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu},
     TrayIcon, TrayIconBuilder,
+    menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu},
 };
 use winit::{application::ApplicationHandler, event::StartCause, event_loop::EventLoopProxy};
 #[cfg(target_os = "windows")]
 use winreg::{
-    enums::{RegType, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE},
     RegKey, RegValue,
+    enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, RegType},
 };
 
 #[cfg(target_os = "windows")]
@@ -854,8 +854,8 @@ fn set_start_with_windows_enabled(enabled: bool) -> std::io::Result<()> {
 #[cfg(target_os = "windows")]
 /// Dark magic to set dark mode
 unsafe fn enable_dark_context_menus() {
-    use windows::core::PCSTR;
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::core::PCSTR;
 
     let uxtheme = LoadLibraryW(windows::core::w!("uxtheme.dll")).unwrap();
 

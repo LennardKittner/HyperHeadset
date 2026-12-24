@@ -87,13 +87,21 @@ fn update_rule(path: &str, fall_back_path: &str, rules: &str) {
 
     match status {
         Ok(exit_status) if exit_status.success() => {
-            show_message(&format!("created rule at {path}.\nYou may need to replug your headset for the udev rules to take effect."));
+            show_message(&format!(
+                "created rule at {path}.\nYou may need to replug your headset for the udev rules to take effect."
+            ));
         }
         Ok(e) => {
-            show_message(&format!("Failed to create rule at {path}: {}.\nYour headset may not be recognized without the correct udev rules.", e));
+            show_message(&format!(
+                "Failed to create rule at {path}: {}.\nYour headset may not be recognized without the correct udev rules.",
+                e
+            ));
         }
         Err(e) => {
-            show_message(&format!("Failed to create rule at {path}: {}\nYour headset may not be recognized without the correct udev rules.", e));
+            show_message(&format!(
+                "Failed to create rule at {path}: {}\nYour headset may not be recognized without the correct udev rules.",
+                e
+            ));
         }
     }
 }
@@ -177,15 +185,25 @@ pub fn prompt_user_for_udev_rule() {
         (RuleState::RuleMatch(true), _) => (),
         (_, RuleState::RuleMatch(true)) => (),
         (RuleState::RuleMatch(false), _) | (RuleState::RuleExists(true), _) => {
-            handle_udev_rule_user_interaction(UDEV_RULE_PATH_USER, UDEV_RULE_PATH_SYSTEM,
-                &format!("Udev rules at {UDEV_RULE_PATH_USER} do not have the expected value. Do you want to recreate them?"), 
-                "Your headset may not be recognized without the correct udev rules.");
+            handle_udev_rule_user_interaction(
+                UDEV_RULE_PATH_USER,
+                UDEV_RULE_PATH_SYSTEM,
+                &format!(
+                    "Udev rules at {UDEV_RULE_PATH_USER} do not have the expected value. Do you want to recreate them?"
+                ),
+                "Your headset may not be recognized without the correct udev rules.",
+            );
         }
         (RuleState::RuleExists(false), RuleState::RuleMatch(false))
         | (RuleState::RuleExists(false), RuleState::RuleExists(true)) => {
-            handle_udev_rule_user_interaction(UDEV_RULE_PATH_SYSTEM, UDEV_RULE_PATH_USER,
-                &format!("Udev rules at {UDEV_RULE_PATH_SYSTEM} do not have the expected value. Do you want to recreate them?"), 
-                "Your headset may not be recognized without the correct udev rules.");
+            handle_udev_rule_user_interaction(
+                UDEV_RULE_PATH_SYSTEM,
+                UDEV_RULE_PATH_USER,
+                &format!(
+                    "Udev rules at {UDEV_RULE_PATH_SYSTEM} do not have the expected value. Do you want to recreate them?"
+                ),
+                "Your headset may not be recognized without the correct udev rules.",
+            );
         }
         (RuleState::RuleExists(false), RuleState::RuleExists(false)) => {
             handle_udev_rule_user_interaction(

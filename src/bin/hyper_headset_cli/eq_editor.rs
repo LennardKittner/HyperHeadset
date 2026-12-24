@@ -1,22 +1,22 @@
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
-    Frame, Terminal,
 };
 use std::io;
 
 use hyper_headset::devices::Device;
 use hyper_headset::eq::presets::{
-    all_presets, delete_preset, is_builtin, load_preset, load_selected_profile, load_user_presets,
-    save_preset, EqPreset,
+    EqPreset, all_presets, delete_preset, is_builtin, load_preset, load_selected_profile,
+    load_user_presets, save_preset,
 };
 use hyper_headset::eq::{DB_MAX, DB_MIN, EQ_FREQUENCIES, NUM_BANDS};
 

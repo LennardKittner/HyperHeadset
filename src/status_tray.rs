@@ -1,13 +1,13 @@
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::mpsc::Sender;
 
-use hyper_headset::devices::{format_int_value, DeviceEvent, DeviceProperties, PropertyType};
+use hyper_headset::devices::{DeviceEvent, DeviceProperties, PropertyType, format_int_value};
 use ksni::{
-    menu::{StandardItem, SubMenu},
     Handle, MenuItem, ToolTip, Tray, TrayMethods,
+    menu::{StandardItem, SubMenu},
 };
 
 use crate::tray_battery_icon_state::TrayBatteryIconState;
