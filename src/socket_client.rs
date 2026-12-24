@@ -3,9 +3,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, RwLock};
 
+use crate::debug_log_error;
 use crate::devices::{DeviceError, DeviceEvent, DeviceProperties};
 use crate::socket_server::SOCKET_PATH;
-use crate::debug_log_error;
 
 /// Lets the application interface with the server as a client
 pub struct SocketClient {
@@ -24,9 +24,10 @@ fn update_socket_handler(
     let mut buffer = Vec::new();
     debug_log_error!(reader.read_until(0, &mut buffer));
     if buffer != [b'O', b'k', b'\n', 0]
-        && let Ok(mut state) = state.write() {
-            *state = Err(DeviceError::NoResponse())
-        }
+        && let Ok(mut state) = state.write()
+    {
+        *state = Err(DeviceError::NoResponse())
+    }
     loop {
         let mut buffer = Vec::new();
         let read_len = reader.read_until(0, &mut buffer);
@@ -116,7 +117,7 @@ impl SocketClient {
             .map_err(|err| err.to_string());
         let response = String::from_utf8(buffer.to_vec()).map_err(|err| err.to_string())?;
 
-        if response.trim() == "Ok" {
+        if response == "Ok\n\0" {
             Ok(())
         } else {
             Err(response)

@@ -5,7 +5,7 @@ use std::io;
 use std::time::Duration;
 
 use clap::Parser;
-use hyper_headset::arguments::{MetaInfo, handle_arguments_async, prep_for_parsing};
+use hyper_headset::arguments::{ArgumentSet, MetaInfo, handle_arguments_async, prep_for_parsing};
 use hyper_headset::async_device::AsyncHeadset;
 use hyper_headset::devices::Headset;
 use hyper_headset::{
@@ -16,23 +16,27 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// handle commands received via std in and print the answer
 async fn handle_std_in(input: &str, device: &mut AsyncHeadset, cli_subscriber: &mut bool) {
-    let arguments = match ApplicationArguments::try_parse_from(prep_for_parsing(input)) {
+    let arguments = match ApplicationArguments::try_parse_from_with(
+        ArgumentSet::Server,
+        &device.device_properties(),
+        prep_for_parsing(input),
+    ) {
         Ok(args) => args,
         Err(err) => {
-            println!("{err}");
+            println!("{}", err.to_string().trim());
             return;
         }
     };
-    let result = match handle_arguments_async(true, &arguments, device).await {
+    let result = match handle_arguments_async(ArgumentSet::Server, &arguments, device).await {
         Ok((info, result)) => {
             if info == MetaInfo::NewSubscriber {
                 *cli_subscriber = !*cli_subscriber;
             }
             result
         }
-        Err(err) => format!("Err({err})"),
+        Err(err) => err.to_string(),
     };
-    println!("{result}");
+    println!("{}", result.trim());
 }
 
 /// print updated state
@@ -282,7 +286,8 @@ fn main() {
 
     // print help with headset specific options
     if args.help {
-        let mut command = create_command_for_headset(false, &device.device_properties());
+        let mut command =
+            create_command_for_headset(ArgumentSet::Cli, &Some(device.device_properties()));
         let _ = command.print_long_help();
         return;
     }
@@ -377,8 +382,11 @@ fn main() {
     // json, raw, and help are handled separately because the state should be printed after all the
     // commands have been executed and a refresh has been performed but handle_arguments does not
     // refresh the state
-    if let Err(err) = handle_arguments(false, &args, &mut device) {
+    let args =
+        ApplicationArguments::parse_with_set(ArgumentSet::Cli, &Some(device.device_properties()));
+    if let Err(err) = handle_arguments(ArgumentSet::Cli, &args, &mut device) {
         eprintln!("{err}");
+        return;
     }
 
     // // --eq-profile: full profile (unspecified bands reset to 0 dB)
@@ -487,7 +495,7 @@ fn main() {
         };
         if let Err(e) = runtime.block_on(run_server_loop(
             device,
-            Duration::from_secs(args.refresh_interval.unwrap_or(3)),
+            Duration::from_secs(args.refresh_interval),
         )) {
             eprintln!("Error while setting up server: {e}");
             return;

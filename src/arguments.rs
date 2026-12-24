@@ -1,7 +1,8 @@
 const SHOW_ALL_OPTIONS: bool = false;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    ffi::OsString,
     sync::{LazyLock, OnceLock},
     time::Duration,
 };
@@ -31,6 +32,40 @@ static KEYWORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
 
     keywords.into_iter().collect()
 });
+
+/// Specify which argument set to use
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ArgumentSet {
+    Cli,
+    Tray,
+    Server,
+}
+
+impl ArgumentSet {
+    fn get_additional_args(&self) -> Vec<&'static str> {
+        match self {
+            Self::Cli => vec!["verbose", "server", "refresh_interval", "help", "json"],
+            Self::Tray => vec![
+                "verbose",
+                "help",
+                "press_mute_key",
+                "monochrome_icons",
+                "auto_switch_audio",
+                "fallback_sink",
+            ],
+            Self::Server => vec!["subscribe", "raw", "help", "raw", "json"],
+        }
+    }
+    fn get_description(&self) -> &'static str {
+        match self {
+            Self::Cli => "A CLI application for monitoring and managing HyperX headsets.",
+            Self::Tray => "A tray application for monitoring and managing HyperX headsets.",
+            Self::Server => {
+                "The HyperHeadset socket / server interface. Prefixing a command with \"--\" is optional."
+            }
+        }
+    }
+}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -108,11 +143,10 @@ pub struct ApplicationArguments {
     #[arg(
         long,
         alias = "refresh_interval",
-        value_parser = clap::value_parser!(u64),
-        help = "Set the refresh interval (in seconds) only used when the app runs in server mode. The default is 3 seconds.",
-        requires = "server",
+        default_value = "3",
+        help = "Set the refresh interval (in seconds)"
     )]
-    pub refresh_interval: Option<u64>,
+    pub refresh_interval: u64,
 
     #[cfg(feature = "eq-support")]
     #[arg(
@@ -138,13 +172,50 @@ pub struct ApplicationArguments {
     )]
     pub eq_band: Vec<String>,
 
+    #[arg(
+        long,
+        alias = "press_mute_key",
+        action = clap::ArgAction::Set,
+        default_value = "true",
+        help = "The app will simulate pressing the microphone mute key whenever the headset is muted or unmuted."
+    )]
+    pub press_mute_key: bool,
+
+    #[arg(
+        long,
+        alias = "monochrome_icons",
+        action = clap::ArgAction::Set,
+        default_value = "false",
+        help = "Use the symbolic (monochrome) variants of the system tray icons"
+    )]
+    pub monochrome_icons: bool,
+
+    #[arg(
+        long,
+        alias = "auto_switch_audio",
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_value = "false",
+        default_missing_value = "true",
+        help = "Automatically switch the default audio output when the headset connects or disconnects"
+    )]
+    pub auto_switch_audio: bool,
+
+    #[arg(
+        long,
+        alias = "fallback_sink",
+        value_name = "SINK",
+        help = "Audio output sink name to switch to when the headset disconnects (defaults to the previously active sink)"
+    )]
+    pub fallback_sink: Option<String>,
+
     #[arg(long, short = 'v', action = clap::ArgAction::SetTrue, help = "Use verbose output")]
     pub verbose: bool,
 
     #[arg(long, short = 'h', action = clap::ArgAction::SetTrue, help = "Print help")]
     pub help: bool,
 
-    #[arg(long, action = clap::ArgAction::SetTrue, hide = true, help = "The headset state as formatted string.")]
+    #[arg(long, action = clap::ArgAction::SetTrue, help = "The headset state as formatted string.")]
     pub raw: bool,
 
     #[arg(long, action = clap::ArgAction::SetTrue, help = "Use JSON output. Time is in seconds.")]
@@ -165,10 +236,36 @@ pub struct ApplicationArguments {
     pub eq: bool,
 }
 
-/// hides all options not supported by the headset
+impl ApplicationArguments {
+    /// wrapper around try_parse only parsing arguments from the given `argument_set` and commands
+    /// available for the device
+    pub fn try_parse_from_with<I, T>(
+        argument_set: ArgumentSet,
+        properties: &Option<DeviceProperties>,
+        args: I,
+    ) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+        create_command_for_headset(argument_set, properties).try_get_matches_from(&args)?;
+        Self::try_parse_from(&args)
+    }
+
+    pub fn parse_with_set(
+        argument_set: ArgumentSet,
+        properties: &Option<DeviceProperties>,
+    ) -> Self {
+        create_command_for_headset(argument_set, properties).get_matches();
+        ApplicationArguments::parse()
+    }
+}
+
+/// create a command only containing option in the argument set and supported by the device
 pub fn create_command_for_headset(
-    server_arguments: bool,
-    properties: &DeviceProperties,
+    argument_set: ArgumentSet,
+    properties: &Option<DeviceProperties>,
 ) -> clap::Command {
     let mut cmd = ApplicationArguments::command();
 
@@ -176,9 +273,18 @@ pub fn create_command_for_headset(
         return cmd;
     }
 
-    #[allow(clippy::type_complexity)]
-    let options: &[(&str, fn(&DeviceProperties) -> bool)] = &[
-        ("automatic_shutdown", |d| d.can_set_automatic_shutdown),
+    type Check = fn(&DeviceProperties) -> bool;
+
+    let properties = if let Some(properties) = properties {
+        properties
+    } else {
+        &DeviceProperties::new(0, 0, None)
+    };
+    let options: HashMap<&str, Check> = HashMap::from([
+        (
+            "automatic_shutdown",
+            (|d| d.can_set_automatic_shutdown) as Check,
+        ),
         ("mute", |d| d.can_set_mute),
         ("enable_side_tone", |d| d.can_set_side_tone),
         ("side_tone_volume", |d| d.can_set_side_tone_volume),
@@ -192,21 +298,26 @@ pub fn create_command_for_headset(
         ("eq_band", |d| d.can_set_equalizer),
         #[cfg(feature = "eq-editor")]
         ("eq", |d| d.can_set_equalizer),
-    ];
+    ]);
 
-    for (name, supported) in options {
-        cmd = cmd.mut_arg(name, |arg| arg.hide(!supported(properties)));
+    let additional_args = argument_set.get_additional_args();
+
+    if argument_set == ArgumentSet::Cli {
+        cmd = cmd.mut_arg("refresh_interval", |a| a.requires("server"));
     }
 
-    if server_arguments {
-        cmd = cmd.mut_arg("subscribe", |arg| arg.hide(false));
-        cmd = cmd.mut_arg("raw", |arg| arg.hide(false));
-        cmd = cmd.mut_arg("verbose", |arg| arg.hide(true));
-        cmd = cmd.mut_arg("server", |arg| arg.hide(true));
-        cmd = cmd.mut_arg("refresh_interval", |arg| arg.hide(true));
-    }
+    let args = cmd.get_arguments().filter(|arg| {
+        let id = arg.get_id().as_str();
+        additional_args.contains(&id) || options.get(id).map(|f| f(properties)).unwrap_or(false)
+    });
 
-    cmd
+    clap::Command::new(env!("CARGO_PKG_NAME"))
+        .version(env!("CARGO_PKG_VERSION"))
+        .author(env!("CARGO_PKG_AUTHORS"))
+        .about(argument_set.get_description())
+        .after_help("Help only lists commands supported by this headset.")
+        .disable_help_flag(true)
+        .args(args)
 }
 
 /// Adds "--" to flags and prepends ">" as the application name
@@ -226,17 +337,15 @@ pub fn prep_for_parsing(input: &str) -> Vec<String> {
 }
 
 /// Meta information for the
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum MetaInfo {
     None,
     NewSubscriber,
 }
 
 /// Handle application arguments also issues commands to the headset
-/// Some arguments only make sense as launch arguments, which can be disabled using
-/// `server_arguments`
 pub fn handle_arguments(
-    server_arguments: bool,
+    argument_set: ArgumentSet,
     arguments: &ApplicationArguments,
     device: &mut Headset,
 ) -> Result<(MetaInfo, String), String> {
@@ -252,7 +361,6 @@ pub fn handle_arguments(
         device.active_refresh_state().map_err(|e| e.to_string())?;
     }
 
-    early_out(server_arguments, arguments)?;
     let mut meta_info = MetaInfo::None;
     if arguments.subscribe {
         meta_info = MetaInfo::NewSubscriber;
@@ -261,7 +369,7 @@ pub fn handle_arguments(
     if arguments.help {
         return Ok((
             meta_info,
-            create_command_for_headset(server_arguments, &device.device_properties())
+            create_command_for_headset(argument_set, &Some(device.device_properties()))
                 .render_long_help()
                 .to_string(),
         ));
@@ -277,17 +385,14 @@ pub fn handle_arguments(
 
 /// Handle application arguments also issues commands to the headset
 /// Some arguments only make sense as launch arguments, which can be disabled using
-/// `server_arguments`
 pub async fn handle_arguments_async(
-    server_arguments: bool,
+    argument_set: ArgumentSet,
     arguments: &ApplicationArguments,
     device: &mut AsyncHeadset,
 ) -> Result<(MetaInfo, String), String> {
     let commands = extract_commands(arguments);
 
     device.try_apply(commands).await?;
-
-    early_out(server_arguments, arguments)?;
 
     let mut meta_info = MetaInfo::None;
     if arguments.subscribe {
@@ -298,10 +403,8 @@ pub async fn handle_arguments_async(
         return Ok((
             meta_info,
             create_command_for_headset(
-                server_arguments,
-                &device
-                    .device_properties()
-                    .ok_or("No device state found".to_string())?,
+                argument_set,
+                &Some(device.device_properties()).ok_or("No device state found".to_string())?,
             )
             .render_long_help()
             .to_string(),
@@ -326,22 +429,6 @@ pub async fn handle_arguments_async(
         ));
     }
     Ok((meta_info, "Ok".to_string()))
-}
-
-fn early_out(server_arguments: bool, arguments: &ApplicationArguments) -> Result<(), String> {
-    if !server_arguments && arguments.subscribe {
-        return Err("Invalid argument \"subscribe\"".to_string());
-    }
-    if server_arguments && arguments.verbose {
-        return Err("Invalid argument \"verbose\"".to_string());
-    }
-    if server_arguments && arguments.server {
-        return Err("Invalid argument \"server\"".to_string());
-    }
-    if server_arguments && arguments.refresh_interval.is_some() {
-        return Err("Invalid argument refresh_interval has to be set at launch".to_string());
-    }
-    Ok(())
 }
 
 fn extract_commands(arguments: &ApplicationArguments) -> Vec<DeviceEvent> {

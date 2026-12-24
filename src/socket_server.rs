@@ -10,9 +10,9 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::mpsc::Sender;
 
-use clap::Parser;
-
-use crate::arguments::{ApplicationArguments, MetaInfo, handle_arguments_async, prep_for_parsing};
+use crate::arguments::{
+    ApplicationArguments, ArgumentSet, MetaInfo, handle_arguments_async, prep_for_parsing,
+};
 use crate::async_device::AsyncHeadset;
 use crate::debug_log_error;
 use crate::devices::{DeviceError, DeviceProperties};
@@ -26,18 +26,18 @@ const NEW_CONNECTION_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Handles the socket and connected clients
 pub struct SocketHandler {
-    command_rx: Receiver<(u64, ApplicationArguments)>,
+    command_rx: Receiver<(u64, String)>,
     new_connection_rx: Receiver<(u64, Option<mpsc::Sender<String>>)>,
     clients: HashMap<u64, Sender<String>>,
     subscribers: HashMap<u64, Sender<String>>,
-    request_buffer: Vec<(u64, ApplicationArguments)>,
+    request_buffer: Vec<(u64, String)>,
 }
 
 /// Per client run loop (server side)
 async fn handle_client(
     client_id: u64,
     new_connection_tx: Sender<(u64, Option<mpsc::Sender<String>>)>,
-    command_tx: Sender<(u64, ApplicationArguments)>,
+    command_tx: Sender<(u64, String)>,
     stream: TokioUnixStream,
 ) {
     let (state_tx, mut state_rx) = mpsc::channel::<String>(CHANNEL_BUFFER_SIZE);
@@ -53,26 +53,17 @@ async fn handle_client(
                 let Ok(Some(line)) = val else {
                     break;
                 };
-                let args = match ApplicationArguments::try_parse_from(prep_for_parsing(&line)) {
-                    Ok(args) => args,
-                    // --version is handled through the error
-                    // --help is handled explicitly so only options supported by the headset are listed
-                    Err(err) => {
-                        debug_log_error!(writer.write_all(format!("{err}\n\0").as_bytes()).await);
-                        continue;
-                    }
-                };
-                debug_log_error!(command_tx.send((client_id, args)).await);
+                debug_log_error!(command_tx.send((client_id, line)).await);
                 let Some(respone) = state_rx.recv().await else {
                     break;
                 };
-                debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()).await);
+                debug_log_error!(writer.write_all(format!("{}\n\0", respone.trim()).as_bytes()).await);
             }
             val = state_rx.recv() => {
                 let Some(respone) = val else {
                     break;
                 };
-                debug_log_error!(writer.write_all(format!("{respone}\n\0").as_bytes()).await);
+                debug_log_error!(writer.write_all(format!("{}\n\0", respone.trim()).as_bytes()).await);
             }
         }
     }
@@ -99,8 +90,7 @@ impl SocketHandler {
         }
         let socket = TokioUnixListener::bind(socket_path)?;
 
-        let (command_tx, command_rx) =
-            mpsc::channel::<(u64, ApplicationArguments)>(CHANNEL_BUFFER_SIZE);
+        let (command_tx, command_rx) = mpsc::channel::<(u64, String)>(CHANNEL_BUFFER_SIZE);
         let (new_connection_tx, new_connection_rx) =
             mpsc::channel::<(u64, Option<mpsc::Sender<String>>)>(CHANNEL_BUFFER_SIZE);
         tokio::spawn(async move {
@@ -170,13 +160,24 @@ impl SocketHandler {
     pub async fn handle_client_requests(&mut self, device: &mut AsyncHeadset) {
         let buffer = std::mem::take(&mut self.request_buffer);
         for (client_id, arguments) in buffer {
-            let result = match handle_arguments_async(true, &arguments, device).await {
+            let arguments = ApplicationArguments::try_parse_from_with(
+                ArgumentSet::Server,
+                &device.device_properties(),
+                prep_for_parsing(&arguments),
+            );
+            let result = match arguments {
+                Ok(arguments) => {
+                    handle_arguments_async(ArgumentSet::Server, &arguments, device).await
+                }
+                Err(e) => Err(e.to_string()),
+            };
+            let result = match result {
                 Ok((MetaInfo::NewSubscriber, result)) => {
                     self.subscribe(client_id);
                     result
                 }
                 Ok((MetaInfo::None, result)) => result,
-                Err(err) => format!("Err({err})"),
+                Err(err) => err.to_string(),
             };
             if !self.clients.contains_key(&client_id) {
                 let mut buffer = Vec::new();

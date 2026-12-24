@@ -9,12 +9,14 @@ mod status_tray_not_linux;
 #[cfg(not(target_os = "macos"))]
 mod tray_battery_icon_state;
 
+use clap::Parser;
 #[cfg(feature = "eq-support")]
 use hyper_headset::eq::session::EqSession;
 use hyper_headset::{
     CHANNEL_BUFFER_SIZE,
-    arguments::VERBOSE,
+    arguments::{ApplicationArguments, ArgumentSet, VERBOSE, create_command_for_headset},
     debug_log_error,
+    devices::connect_compatible_device,
     udev_rule::{act_as_askpass_handler, prompt_user_for_udev_rule},
 };
 use tokio::{select, time};
@@ -197,10 +199,16 @@ fn main() {
 
 //TODO:
 // - handle eq stuff
-// - test on windows / linux
 // - README
 // - decide what should be pub and what pub(crate)
+// - system mute in tray
+// - move more stuff out of main
+// - disconnecting dongle stalls server and socket
+//
+// Windows
+// - one todo in code
 // - let main app take the same args as cli to allow chaining of initial state
+// - test
 
 /// How long to wait for the system mute to follow the first MicMute press before deciding that
 /// nothing handles the key.
@@ -335,8 +343,6 @@ async fn sync_device_state(
 #[cfg(target_os = "linux")]
 #[tokio::main]
 async fn main() {
-    use clap::ArgAction;
-    use clap::{Arg, Command};
     use enigo::{Enigo, Settings};
     use hyper_headset::async_device::AsyncHeadset;
     use hyper_headset::audio_switcher::AudioSwitcher;
@@ -361,65 +367,23 @@ async fn main() {
     // once on startup and only if the rules do not exist.
     // So making this async is not worth the effort.
     prompt_user_for_udev_rule();
-    let matches = Command::new(env!("CARGO_PKG_NAME"))
-        .version(env!("CARGO_PKG_VERSION"))
-        .disable_version_flag(false)
-        .author(env!("CARGO_PKG_AUTHORS"))
-        .about("A tray application for monitoring HyperX headsets.")
-        .arg(
-            Arg::new("refresh-interval")
-                .long("refresh-interval")
-                .alias("refresh_interval")
-                .required(false)
-                .help("Set the refresh interval (in seconds)")
-                .default_value("3")
-                .value_parser(clap::value_parser!(u64)),
-        )
-        .arg(
-            Arg::new("press-mute-key")
-                .long("press-mute-key")
-                .alias("press_mute_key")
-                .required(false)
-                .help("The app will simulate pressing the microphone mute key whoever the headsets is muted or unmuted.")
-                .default_value("true")
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(Arg::new("verbose")
-            .long("verbose")
-            .short('v')
-            .action(ArgAction::SetTrue)
-            .required(false)
-            .help("Use verbose output ")
-        )
-        .arg(Arg::new("monochrome_icons")
-            .long("monochrome-icons")
-            .action(ArgAction::SetTrue)
-            .required(false)
-            .help("Use the symbolic (monochrome) variants of the system tray icons")
-        )
-        .arg(
-            Arg::new("auto-switch-audio")
-                .long("auto-switch-audio")
-                .alias("auto_switch_audio")
-                .required(false)
-                .help("Automatically switch the default audio output when the headset connects or disconnects")
-                .default_value("false")
-                .default_missing_value("true")
-                .num_args(0..=1)
-                .value_parser(clap::value_parser!(bool)),
-        )
-        .arg(
-            Arg::new("fallback-sink")
-                .long("fallback-sink")
-                .alias("fallback_sink")
-                .required(false)
-                .help("Audio output sink name to switch to when the headset disconnects (defaults to the previously active sink)")
-                .value_name("SINK"),
-        )
-        .get_matches();
 
-    let press_mute_key = *matches.get_one::<bool>("press-mute-key").unwrap_or(&true);
-    let mut system_mute = if press_mute_key {
+    // prep help without any headset specific options
+    let args = ApplicationArguments::parse();
+
+    let _ = VERBOSE.set(args.verbose);
+
+    // print help with headset specific options
+    if args.help {
+        let properties = connect_compatible_device(allow_socket)
+            .map(|d| d.device_properties())
+            .ok();
+        let mut command = create_command_for_headset(ArgumentSet::Tray, &properties);
+        let _ = command.print_long_help();
+        return;
+    }
+
+    let mut system_mute = if args.press_mute_key {
         match Enigo::new(&Settings::default()) {
             Ok(enigo) => Some(SystemMute::new(enigo)),
             Err(e) => {
@@ -430,23 +394,17 @@ async fn main() {
     } else {
         None
     };
-    VERBOSE.set(matches.get_flag("verbose")).unwrap();
-    let monochrome_icons = matches.get_flag("monochrome_icons");
-    let auto_switch_enabled = Arc::new(AtomicBool::new(
-        *matches
-            .get_one::<bool>("auto-switch-audio")
-            .unwrap_or(&false),
-    ));
-    let fallback_sink = matches.get_one::<String>("fallback-sink").cloned();
-    let mut audio_switcher = AudioSwitcher::new(Arc::clone(&auto_switch_enabled), fallback_sink);
 
-    let refresh_interval = *matches.get_one::<u64>("refresh-interval").unwrap_or(&3);
-    let refresh_interval = Duration::from_secs(refresh_interval);
+    let auto_switch_enabled = Arc::new(AtomicBool::new(args.auto_switch_audio));
+    let mut audio_switcher =
+        AudioSwitcher::new(Arc::clone(&auto_switch_enabled), args.fallback_sink);
+
+    let refresh_interval = Duration::from_secs(args.refresh_interval);
 
     let (tray_sender, mut tray_receiver) = mpsc::channel(CHANNEL_BUFFER_SIZE);
     let tray_handler = match TrayHandler::new(StatusTray::new(
         tray_sender,
-        monochrome_icons,
+        args.monochrome_icons,
         Arc::clone(&auto_switch_enabled),
     ))
     .await
@@ -521,7 +479,9 @@ async fn main() {
                         Some(socket_handler),
                     ).await;
                 }
-                //TODO: difference between state_interval and timeout
+                //TODO: needed because the tray does not send an event when the audio switcher
+                //behaviour changes
+                // change atomic to event
                 _ = state_interval.tick() => {
                     if audio_switcher.enabled_changed() {
                         sync_device_state(
