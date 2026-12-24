@@ -207,7 +207,7 @@ fn main() {
 // - README
 // - decide what should be pub and what pub(crate)
 // - system mute in tray
-// - disconnecting dongle stalls server and socket
+// - CLI server should probbably not exit when no headset is found
 //
 // Windows
 // - one todo in code

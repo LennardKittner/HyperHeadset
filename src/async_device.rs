@@ -50,6 +50,7 @@ fn run_loop(
                             debug_log_error!(send_err.blocking_send(e));
                         }
                     }
+                    handle_requests(&mut recv_commands, &send_err, None);
                     std::thread::sleep(DELAY_BETWEEN_RECONNECT_ATTEMPS);
                 }
             }
@@ -82,65 +83,85 @@ fn run_loop(
                 let _ = send_state.send(Some(new_device_state.clone()));
                 last_device_state = new_device_state;
             }
-
-            // Process tray device commands
-            // with the default refresh_interval the state is only actively queried every 3min
-            // querying the device too frequently can lead to instability
-            let mut buffer = Vec::new();
-            while let Ok(cmd) = recv_commands.try_recv() {
-                buffer.push(cmd);
+            if handle_requests(&mut recv_commands, &send_err, Some(&mut device)) {
+                continue 'reconnect;
             }
+        }
+    }
+}
 
-            for command in buffer {
-                match command {
-                    AsyncCommands::Execute(commands, sender) => {
-                        if commands.is_empty() {
-                            let _ = sender.send(Ok(()));
-                            continue;
-                        }
-                        let mut result = Ok(());
-                        for command in commands {
-                            if let Err(r) = device.try_apply(command) {
-                                result = Err(r);
-                                break;
-                            }
-                        }
-                        let _ = sender.send(result);
-                        if let Err(e) = device.passive_refresh_state() {
-                            let minor_error = e.is_minor_error();
-                            debug_log_error!(send_err.blocking_send(e));
-                            if !minor_error {
-                                continue 'reconnect;
-                            }
-                        }
-                        if let Err(e) = device.active_refresh_state() {
-                            let minor_error = e.is_minor_error();
-                            debug_log_error!(send_err.blocking_send(e));
-                            if !minor_error {
-                                continue 'reconnect;
-                            }
-                        }
+/// handle requests and return whether a reconnect is necessary
+fn handle_requests(
+    recv_commands: &mut mpsc::Receiver<AsyncCommands>,
+    send_err: &mpsc::Sender<DeviceError>,
+    mut device: Option<&mut Headset>,
+) -> bool {
+    let mut buffer = Vec::new();
+    while let Ok(cmd) = recv_commands.try_recv() {
+        buffer.push(cmd);
+    }
+
+    for command in buffer {
+        let Some(ref mut device) = device else {
+            match command {
+                AsyncCommands::Execute(_, sender) => {
+                    let _ = sender.send(Err(DeviceError::NoDeviceFound().to_string()));
+                }
+                AsyncCommands::ActiveRefresh(sender) | AsyncCommands::PassiveRefresh(sender) => {
+                    let _ = sender.send(Err(DeviceError::NoDeviceFound()));
+                }
+            }
+            continue;
+        };
+
+        match command {
+            AsyncCommands::Execute(commands, sender) => {
+                if commands.is_empty() {
+                    let _ = sender.send(Ok(()));
+                    continue;
+                }
+                let mut result = Ok(());
+                for command in commands {
+                    if let Err(r) = device.try_apply(command) {
+                        result = Err(r);
+                        break;
                     }
-                    AsyncCommands::ActiveRefresh(sender) => {
-                        let result = device.active_refresh_state();
-                        let major_error = result.as_ref().is_err_and(|e| !e.is_minor_error());
-                        let _ = sender.send(result);
-                        if major_error {
-                            continue 'reconnect;
-                        }
+                }
+                let _ = sender.send(result);
+                if let Err(e) = device.passive_refresh_state() {
+                    let minor_error = e.is_minor_error();
+                    debug_log_error!(send_err.blocking_send(e));
+                    if !minor_error {
+                        return true;
                     }
-                    AsyncCommands::PassiveRefresh(sender) => {
-                        let result = device.passive_refresh_state();
-                        let major_error = result.as_ref().is_err_and(|e| !e.is_minor_error());
-                        let _ = sender.send(result);
-                        if major_error {
-                            continue 'reconnect;
-                        }
+                }
+                if let Err(e) = device.active_refresh_state() {
+                    let minor_error = e.is_minor_error();
+                    debug_log_error!(send_err.blocking_send(e));
+                    if !minor_error {
+                        return true;
                     }
+                }
+            }
+            AsyncCommands::ActiveRefresh(sender) => {
+                let result = device.active_refresh_state();
+                let major_error = result.as_ref().is_err_and(|e| !e.is_minor_error());
+                let _ = sender.send(result);
+                if major_error {
+                    return true;
+                }
+            }
+            AsyncCommands::PassiveRefresh(sender) => {
+                let result = device.passive_refresh_state();
+                let major_error = result.as_ref().is_err_and(|e| !e.is_minor_error());
+                let _ = sender.send(result);
+                if major_error {
+                    return true;
                 }
             }
         }
     }
+    false
 }
 
 impl AsyncHeadset {
