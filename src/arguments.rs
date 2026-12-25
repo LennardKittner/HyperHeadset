@@ -311,11 +311,19 @@ pub fn create_command_for_headset(
         additional_args.contains(&id) || options.get(id).map(|f| f(properties)).unwrap_or(false)
     });
 
+    let current_device_message = if let Some(ref device_name) = properties.device_name {
+        format!("\nCurrent headset: {device_name}")
+    } else {
+        "\nNo compatible headset detected.".to_string()
+    };
+
     clap::Command::new(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
         .author(env!("CARGO_PKG_AUTHORS"))
         .about(argument_set.get_description())
-        .after_help("Help only lists commands supported by this headset.")
+        .after_help(format!(
+            "Help only lists commands supported by this headset.{current_device_message}"
+        ))
         .disable_help_flag(true)
         .args(args)
 }

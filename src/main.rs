@@ -207,7 +207,7 @@ fn main() {
 // - README
 // - decide what should be pub and what pub(crate)
 // - system mute in tray
-// - CLI server should probbably not exit when no headset is found
+// - move more stuff into modules
 //
 // Windows
 // - one todo in code

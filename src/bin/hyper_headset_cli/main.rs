@@ -61,7 +61,10 @@ fn update_cli_subscriber(device: &mut AsyncHeadset) {
     }
 }
 
-async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -> io::Result<()> {
+async fn run_server_loop(
+    previous_device: Option<Headset>,
+    refresh_interval: Duration,
+) -> io::Result<()> {
     use hyper_headset::socket_server::SocketHandler;
     use tokio::{select, time};
 
@@ -73,7 +76,11 @@ async fn run_server_loop(previous_device: Headset, refresh_interval: Duration) -
     };
     let mut std_in_reader = BufReader::new(tokio::io::stdin());
 
-    let mut device = AsyncHeadset::from_sync_device(socket_handler.is_some(), previous_device);
+    let mut device = if let Some(previous_device) = previous_device {
+        AsyncHeadset::from_sync_device(socket_handler.is_some(), previous_device)
+    } else {
+        AsyncHeadset::new(socket_handler.is_some())
+    };
     let mut cli_subscriber = false;
 
     print!("> ");
@@ -263,45 +270,7 @@ fn parse_eq_pair(s: &str) -> Result<(u8, f32), String> {
     Ok((band_index, db_value))
 }
 
-fn main() {
-    #[cfg(target_os = "linux")]
-    {
-        use hyper_headset::udev_rule::act_as_askpass_handler;
-        use hyper_headset::udev_rule::prompt_user_for_udev_rule;
-
-        if let Ok(name) = std::env::current_exe()
-            && let Some(name) = name.to_str()
-            && let Ok(askpass) = std::env::var("SUDO_ASKPASS")
-            && name == askpass
-        {
-            act_as_askpass_handler();
-        }
-        prompt_user_for_udev_rule();
-    }
-
-    // prep help without any headset specific options
-    let args = ApplicationArguments::parse();
-
-    let _ = VERBOSE.set(args.verbose);
-
-    let device = connect_compatible_device(false);
-
-    let mut device = match device {
-        Ok(device) => device,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1)
-        }
-    };
-
-    // print help with headset specific options
-    if args.help {
-        let mut command =
-            create_command_for_headset(ArgumentSet::Cli, &Some(device.device_properties()));
-        let _ = command.print_long_help();
-        return;
-    }
-
+fn handle_cli_interaction(device: &mut Headset) {
     let _can_set_eq = device.device_properties().can_set_equalizer;
 
     #[cfg(not(feature = "eq-support"))]
@@ -394,7 +363,7 @@ fn main() {
     // refresh the state
     let args =
         ApplicationArguments::parse_with_set(ArgumentSet::Cli, &Some(device.device_properties()));
-    if let Err(err) = handle_arguments(ArgumentSet::Cli, &args, &mut device) {
+    if let Err(err) = handle_arguments(ArgumentSet::Cli, &args, device) {
         eprintln!("{err}");
         return;
     }
@@ -495,6 +464,49 @@ fn main() {
     if args.json {
         println!("{}", props.to_json());
     }
+    if !args.json {
+        println!("{}", props);
+    }
+}
+
+fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        use hyper_headset::udev_rule::act_as_askpass_handler;
+        use hyper_headset::udev_rule::prompt_user_for_udev_rule;
+
+        if let Ok(name) = std::env::current_exe()
+            && let Some(name) = name.to_str()
+            && let Ok(askpass) = std::env::var("SUDO_ASKPASS")
+            && name == askpass
+        {
+            act_as_askpass_handler();
+        }
+        prompt_user_for_udev_rule();
+    }
+
+    // prep help without any headset specific options
+    let args = ApplicationArguments::parse();
+
+    let _ = VERBOSE.set(args.verbose);
+
+    let mut device = connect_compatible_device(false);
+
+    // print help with headset specific options
+    if args.help {
+        let mut command = create_command_for_headset(
+            ArgumentSet::Cli,
+            &device.ok().map(|d| d.device_properties()),
+        );
+        let _ = command.print_long_help();
+        return;
+    }
+
+    match &mut device {
+        Ok(device) => handle_cli_interaction(device),
+        Err(e) => eprintln!("{e}"),
+    }
+
     if args.server {
         let runtime = match tokio::runtime::Runtime::new() {
             Ok(runtime) => runtime,
@@ -504,14 +516,11 @@ fn main() {
             }
         };
         if let Err(e) = runtime.block_on(run_server_loop(
-            device,
+            device.ok(),
             Duration::from_secs(args.refresh_interval),
         )) {
             eprintln!("Error while setting up server: {e}");
             return;
         }
-    }
-    if !args.json {
-        println!("{}", props);
     }
 }
