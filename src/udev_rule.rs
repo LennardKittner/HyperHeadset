@@ -5,8 +5,8 @@ use similar::TextDiff;
 
 use crate::{debug_println, show_message};
 
-pub const UDEV_RULE_PATH_SYSTEM: &str = "/etc/udev/rules.d/99-HyperHeadset.rules";
-pub const UDEV_RULE_PATH_USER: &str = "/usr/lib/udev/rules.d/99-HyperHeadset.rules";
+pub const UDEV_RULE_PATH_ETC: &str = "/etc/udev/rules.d/99-HyperHeadset.rules";
+pub const UDEV_RULE_PATH_USR_LIB: &str = "/usr/lib/udev/rules.d/99-HyperHeadset.rules";
 pub const UDEV_RULES: &str = include_str!("./../99-HyperHeadset.rules");
 pub const NO_AUTO_UDEV_ENV: &str = "HYPERHEADSET_NO_AUTO_UDEV";
 pub const RULE_CREATION_DELY: Duration = Duration::from_millis(500);
@@ -177,39 +177,39 @@ pub fn prompt_user_for_udev_rule() {
         );
         return;
     }
-    let user_rule_state = check_rule(UDEV_RULE_PATH_USER, UDEV_RULES);
-    let system_rule_state = check_rule(UDEV_RULE_PATH_SYSTEM, UDEV_RULES);
+    let usr_lib_rule_state = check_rule(UDEV_RULE_PATH_USR_LIB, UDEV_RULES);
+    let etc_rule_state = check_rule(UDEV_RULE_PATH_ETC, UDEV_RULES);
 
-    debug_println!("user rule: {user_rule_state:?}, system rule: {system_rule_state:?}");
-    match (user_rule_state, system_rule_state) {
-        (RuleState::RuleMatch(true), _) => (),
+    debug_println!("usr/lib rule: {usr_lib_rule_state:?}, etc rule: {etc_rule_state:?}");
+    match (usr_lib_rule_state, etc_rule_state) {
         (_, RuleState::RuleMatch(true)) => (),
+        (_, RuleState::RuleExists(true)) | (_, RuleState::RuleMatch(false)) => {
+            handle_udev_rule_user_interaction(
+                UDEV_RULE_PATH_ETC,
+                // usr/lib cannot override an outdated etc rule so no fallback
+                UDEV_RULE_PATH_ETC,
+                &format!(
+                    "Udev rules at {UDEV_RULE_PATH_ETC} do not have the expected value. Do you want to recreate them?"
+                ),
+                "Your headset may not be recognized without the correct udev rules.",
+            );
+        }
+        (RuleState::RuleMatch(true), _) => (),
         (RuleState::RuleMatch(false), _) | (RuleState::RuleExists(true), _) => {
             handle_udev_rule_user_interaction(
-                UDEV_RULE_PATH_USER,
-                UDEV_RULE_PATH_SYSTEM,
+                UDEV_RULE_PATH_USR_LIB,
+                UDEV_RULE_PATH_ETC,
                 &format!(
-                    "Udev rules at {UDEV_RULE_PATH_USER} do not have the expected value. Do you want to recreate them?"
+                    "Udev rules at {UDEV_RULE_PATH_USR_LIB} do not have the expected value. Do you want to recreate them?"
                 ),
                 "Your headset may not be recognized without the correct udev rules.",
             );
         }
-        (RuleState::RuleExists(false), RuleState::RuleMatch(false))
-        | (RuleState::RuleExists(false), RuleState::RuleExists(true)) => {
+        (RuleState::RuleExists(false), _) => {
             handle_udev_rule_user_interaction(
-                UDEV_RULE_PATH_SYSTEM,
-                UDEV_RULE_PATH_USER,
-                &format!(
-                    "Udev rules at {UDEV_RULE_PATH_SYSTEM} do not have the expected value. Do you want to recreate them?"
-                ),
-                "Your headset may not be recognized without the correct udev rules.",
-            );
-        }
-        (RuleState::RuleExists(false), RuleState::RuleExists(false)) => {
-            handle_udev_rule_user_interaction(
-                UDEV_RULE_PATH_USER,
-                UDEV_RULE_PATH_SYSTEM,
-                &format!("No udev rules found. Do you want to create {UDEV_RULE_PATH_USER}?"),
+                UDEV_RULE_PATH_USR_LIB,
+                UDEV_RULE_PATH_ETC,
+                &format!("No udev rules found. Do you want to create {UDEV_RULE_PATH_USR_LIB}?"),
                 "Without udev rules your headset can only be accessed when running as root.",
             );
         }
