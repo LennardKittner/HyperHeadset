@@ -11,10 +11,38 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Dependencies
+        run: sudo apt update && sudo apt install -y libdbus-1-dev libhidapi-dev libusb-1.0-0-dev libudev-dev
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-license
+
+      - name: fmt
+        run: cargo fmt --check
+
+      - name: clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Check THIRD_PARTY_LICENSES.txt is up to date
+        run: |
+          cargo license --authors --do-not-bundle > THIRD_PARTY_LICENSES.txt
+          if ! git diff --exit-code -- THIRD_PARTY_LICENSES.txt; then
+            echo "::error file=THIRD_PARTY_LICENSES.txt::Out of date. Run: cargo license --authors --do-not-bundle > THIRD_PARTY_LICENSES.txt"
+            exit 1
+          fi
+
   build-macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Build
@@ -27,7 +55,7 @@ jobs:
   build-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Install Dependencies
@@ -42,7 +70,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Build
@@ -58,7 +86,7 @@ jobs:
       needs: [build-linux, build-macos, build-windows]
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       steps:
-        - uses: actions/checkout@v3
+        - uses: actions/checkout@v4
           with:
             fetch-depth: 0  # needed to get full commit history for rev-list
 
