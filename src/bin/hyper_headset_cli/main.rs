@@ -520,7 +520,6 @@ fn main() {
             Duration::from_secs(args.refresh_interval),
         )) {
             eprintln!("Error while setting up server: {e}");
-            return;
         }
     }
 }
