@@ -1,9 +1,5 @@
 use std::io;
 use std::process::Command;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 
 use crate::debug_println;
 use crate::devices::DeviceProperties;
@@ -126,47 +122,30 @@ fn set_default_audio_sink(sink_name: &str) -> io::Result<()> {
 
 /// Automatically switches the default Linux audio output sink when the headset powers on or off.
 pub struct AudioSwitcher {
-    enabled: Arc<AtomicBool>,
     fallback_sink: Option<String>,
     previous_sink: Option<String>,
     last_connected: Option<bool>,
-    last_enabled: bool,
 }
 
 impl AudioSwitcher {
-    pub fn new(enabled: Arc<AtomicBool>, fallback_sink: Option<String>) -> Self {
-        let initial_enabled = enabled.load(Ordering::Relaxed);
+    pub fn new(fallback_sink: Option<String>) -> Self {
         Self {
-            enabled,
             fallback_sink,
             previous_sink: None,
             last_connected: None,
-            last_enabled: initial_enabled,
         }
     }
 
-    /// Returns `true` if the tray toggle changed the enabled state since the last [`Self::sync`].
-    pub fn enabled_changed(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed) != self.last_enabled
-    }
-
-    pub fn sync(&mut self, props: &DeviceProperties) {
+    pub fn sync(&mut self, props: &DeviceProperties, force_sync: bool) {
         let Some(connected) = props.connected else {
             return;
         };
-        let enabled = self.enabled.load(Ordering::Relaxed);
-        let just_enabled = enabled && !self.last_enabled;
-        self.last_enabled = enabled;
 
         let was_connected = self.last_connected;
-        if was_connected == Some(connected) && !just_enabled {
+        if was_connected == Some(connected) && !force_sync {
             return;
         }
         self.last_connected = Some(connected);
-
-        if !enabled {
-            return;
-        }
 
         let sinks = match list_audio_sinks() {
             Ok(sinks) => sinks,
@@ -225,7 +204,7 @@ impl AudioSwitcher {
             } else {
                 debug_println!("Headset disconnected, no fallback audio sink available");
             }
-        } else if was_connected.is_none() || just_enabled {
+        } else if was_connected.is_none() || force_sync {
             // Startup or re-enable with headset already off: remember the current non-headset sink.
             if let Some(current) = current_default {
                 self.previous_sink = Some(current);

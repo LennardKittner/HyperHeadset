@@ -67,7 +67,14 @@ impl ArgumentSet {
     }
 }
 
-#[derive(Debug, Parser)]
+#[derive(Debug)]
+pub enum ApplicationEvent {
+    SyncSystemMute(bool),
+    MonochromeIcons(bool),
+    AutoSwitchAudio(bool),
+}
+
+#[derive(Debug, Parser, Clone)]
 #[command(
     name = env!("CARGO_PKG_NAME"),
     version = env!("CARGO_PKG_VERSION"),

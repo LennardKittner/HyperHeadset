@@ -1,16 +1,15 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 use tokio::sync::mpsc::Sender;
 
-use hyper_headset::devices::{DeviceEvent, DeviceProperties, PropertyType, format_int_value};
+use hyper_headset::{
+    GenericEvent, PropertyDescriptorWrapper, PropertyType,
+    devices::{DeviceProperties, format_int_value},
+};
 use ksni::{
     Handle, MenuItem, ToolTip, Tray, TrayMethods,
     menu::{StandardItem, SubMenu},
 };
 
-use crate::tray_battery_icon_state::TrayBatteryIconState;
+use crate::{linux_main::ApplicationSettings, tray_battery_icon_state::TrayBatteryIconState};
 
 /// Escape underscores for ksni labels (single `_` is an accelerator prefix).
 #[cfg(feature = "eq-support")]
@@ -36,7 +35,11 @@ impl TrayHandler {
     }
 
     /// update the tray entry with new device properties
-    pub async fn update(&self, properties: &DeviceProperties) {
+    pub async fn update(
+        &self,
+        properties: &DeviceProperties,
+        application_settings: &ApplicationSettings,
+    ) {
         let device_properties = properties.clone();
         self.handle
             .update(|tray| {
@@ -50,6 +53,7 @@ impl TrayHandler {
                     }
                 }
                 tray.device_properties = Some(device_properties);
+                tray.application_settings = application_settings.clone();
             })
             .await;
     }
@@ -72,9 +76,8 @@ impl TrayHandler {
 pub struct StatusTray {
     theme_name: Option<String>,
     device_properties: Option<DeviceProperties>,
-    update_sender: Sender<DeviceEvent>,
-    monochrome_icons: bool,
-    auto_switch_audio: Arc<AtomicBool>,
+    update_sender: Sender<GenericEvent>,
+    application_settings: ApplicationSettings,
     /// Target preset of an in-flight EQ switch, so the menu gives instant visual
     /// feedback before the main loop confirms the HID writes finished. Cleared once
     /// the target is confirmed active and synced.
@@ -85,17 +88,15 @@ pub struct StatusTray {
 impl StatusTray {
     /// initialize the tray with a sender via which the tray can send commands
     pub fn new(
-        update_sender: Sender<DeviceEvent>,
-        monochrome_icons: bool,
-        auto_switch_audio: Arc<AtomicBool>,
+        update_sender: Sender<GenericEvent>,
+        application_settings: ApplicationSettings,
     ) -> Self {
         let theme_name = linicon::get_system_theme();
         StatusTray {
             theme_name,
             device_properties: None,
             update_sender,
-            monochrome_icons,
-            auto_switch_audio,
+            application_settings,
             #[cfg(feature = "eq-support")]
             pending_eq_transition: None,
         }
@@ -103,153 +104,30 @@ impl StatusTray {
 
     /// construct the exit icon
     fn exit_icon(&self) -> &'static str {
-        if self.monochrome_icons {
+        if self.application_settings.monochrome_icons {
             "application-exit-symbolic"
         } else {
             "application-exit"
         }
     }
 
-    fn auto_switch_label(&self) -> &'static str {
-        if self.auto_switch_audio.load(Ordering::Relaxed) {
-            "Auto-switch audio: on"
-        } else {
-            "Auto-switch audio: off"
-        }
-    }
-}
-
-impl Tray for StatusTray {
-    fn id(&self) -> String {
-        env!("CARGO_PKG_NAME").into()
-    }
-
-    fn icon_name(&self) -> String {
-        TrayBatteryIconState::from_device_properties(self.device_properties.as_ref())
-            .linux_icon_name(self.monochrome_icons, self.theme_name.as_ref())
-            .to_string()
-    }
-
-    fn tool_tip(&self) -> ToolTip {
-        let auto_switch_line = self.auto_switch_label();
-        let Some(device_properties) = self.device_properties.as_ref() else {
-            return ToolTip {
-                title: format!("HyperHeadset v{}", env!("CARGO_PKG_VERSION")),
-                description: format!("{NO_COMPATIBLE_DEVICE}\n{auto_switch_line}"),
-                icon_name: TrayBatteryIconState::NoDevice
-                    .linux_icon_name(self.monochrome_icons, self.theme_name.as_ref()),
-                icon_pixmap: Vec::new(),
-            };
-        };
-        let mut description = if device_properties.connected.unwrap_or(false) {
-            device_properties
-                .to_string_with_padding(0)
-                .lines()
-                .filter(|l| !l.contains("Unknown"))
-                .collect::<Vec<&str>>()
-                .join("\n")
-        } else {
-            HEADSET_NOT_CONNECTED.to_string()
-        };
-        if !description.is_empty() {
-            description.push('\n');
-        }
-        description.push_str(auto_switch_line);
-
-        ToolTip {
-            title: device_properties
-                .device_name
-                .clone()
-                .unwrap_or("Unknown".to_string()),
-            description,
-            icon_name: TrayBatteryIconState::from_device_properties(Some(device_properties))
-                .linux_icon_name(self.monochrome_icons, self.theme_name.as_ref())
-                .to_string(),
-            icon_pixmap: Vec::new(),
+    fn click_handler(event: GenericEvent, update_sender: &Sender<GenericEvent>) {
+        if !event.is_none() {
+            let update_sender = update_sender.clone();
+            tokio::spawn(async move {
+                let _ = update_sender.send(event).await;
+            });
         }
     }
 
-    fn menu(&self) -> Vec<MenuItem<Self>> {
-        let exit_icon = self.exit_icon();
-        let make_exit = || StandardItem {
-            label: "Quit".into(),
-            icon_name: exit_icon.into(),
-            activate: Box::new(|_| std::process::exit(0)),
-            ..Default::default()
-        };
-        let make_about = || {
-            let version_str = format!("HyperHeadset v{}", env!("CARGO_PKG_VERSION"));
-            let version_str_clone = version_str.clone();
-            let items: Vec<MenuItem<StatusTray>> = vec![
-                StandardItem {
-                    label: format!("{} (Copy)", version_str),
-                    enabled: true,
-                    activate: Box::new(move |_| {
-                        let _ = hyper_headset::copy_to_clipboard(&version_str_clone);
-                    }),
-                    ..Default::default()
-                }
-                .into(),
-                StandardItem {
-                    label: "GitHub (Open URL)".into(),
-                    enabled: true,
-                    activate: Box::new(|_| {
-                        hyper_headset::open_url("https://github.com/LennardKittner/HyperHeadset");
-                    }),
-                    ..Default::default()
-                }
-                .into(),
-            ];
-            SubMenu {
-                label: "About".into(),
-                submenu: items,
-                ..Default::default()
-            }
-        };
-        let make_auto_switch = || StandardItem {
-            label: self.auto_switch_label().into(),
-            enabled: true,
-            activate: Box::new(|this: &mut StatusTray| {
-                this.auto_switch_audio.fetch_xor(true, Ordering::Relaxed);
-            }),
-            ..Default::default()
-        };
-        let mut menu_items: Vec<MenuItem<Self>> = Vec::new();
-
-        let Some(device_properties) = self.device_properties.as_ref() else {
-            menu_items.push(
-                StandardItem {
-                    label: NO_COMPATIBLE_DEVICE.to_string(),
-                    enabled: false,
-                    ..Default::default()
-                }
-                .into(),
-            );
-            menu_items.push(MenuItem::Separator);
-            menu_items.push(make_auto_switch().into());
-            menu_items.push(make_about().into());
-            menu_items.push(make_exit().into());
-            return menu_items;
-        };
-
-        if !device_properties.connected.unwrap_or(false) {
-            menu_items.push(
-                StandardItem {
-                    label: HEADSET_NOT_CONNECTED.to_string(),
-                    enabled: false,
-                    ..Default::default()
-                }
-                .into(),
-            );
-            menu_items.push(MenuItem::Separator);
-            menu_items.push(make_auto_switch().into());
-            menu_items.push(make_about().into());
-            menu_items.push(make_exit().into());
-            return menu_items;
-        }
-        for property in device_properties.get_properties() {
+    fn create_menu_from_properties(
+        &self,
+        menu_items: &mut Vec<MenuItem<StatusTray>>,
+        properties: Vec<PropertyDescriptorWrapper>,
+    ) {
+        for property in properties {
             match property {
-                hyper_headset::devices::PropertyDescriptorWrapper::Int(property, []) => {
+                PropertyDescriptorWrapper::Int(property, []) => {
                     let Some(current_value) = property.data else {
                         continue;
                     };
@@ -270,7 +148,7 @@ impl Tray for StatusTray {
                         .into(),
                     );
                 }
-                hyper_headset::devices::PropertyDescriptorWrapper::Int(property, options) => {
+                PropertyDescriptorWrapper::Int(property, options) => {
                     let writable = property.property_type == PropertyType::ReadWrite;
                     if property.data.is_none() && !writable {
                         continue;
@@ -284,12 +162,7 @@ impl Tray for StatusTray {
                                 label: format_int_value(*val, property.suffix),
                                 enabled: writable,
                                 activate: Box::new(move |_| {
-                                    if let Some(command) = (create_event)(*val) {
-                                        let update_sender = update_sender.clone();
-                                        tokio::spawn(async move {
-                                            let _ = update_sender.send(command).await;
-                                        });
-                                    }
+                                    Self::click_handler((create_event)(*val), &update_sender);
                                 }),
                                 ..Default::default()
                             }
@@ -310,7 +183,7 @@ impl Tray for StatusTray {
                         .into(),
                     );
                 }
-                hyper_headset::devices::PropertyDescriptorWrapper::Bool(property) => {
+                PropertyDescriptorWrapper::Bool(property) => {
                     let writable = property.property_type == PropertyType::ReadWrite;
                     if property.data.is_none() && !writable {
                         continue;
@@ -326,19 +199,14 @@ impl Tray for StatusTray {
                             ),
                             enabled: writable,
                             activate: Box::new(move |_| {
-                                if let Some(command) = (create_event)(!current_value) {
-                                    let update_sender = update_sender.clone();
-                                    tokio::spawn(async move {
-                                        let _ = update_sender.send(command).await;
-                                    });
-                                }
+                                Self::click_handler((create_event)(!current_value), &update_sender);
                             }),
                             ..Default::default()
                         }
                         .into(),
                     );
                 }
-                hyper_headset::devices::PropertyDescriptorWrapper::String(property) => {
+                PropertyDescriptorWrapper::String(property) => {
                     let Some(current_value) = property.data else {
                         continue;
                     };
@@ -359,7 +227,7 @@ impl Tray for StatusTray {
                     );
                 }
                 #[cfg(feature = "eq-support")]
-                hyper_headset::devices::PropertyDescriptorWrapper::SelectEQ {
+                PropertyDescriptorWrapper::SelectEQ {
                     descriptor,
                     options,
                     active_preset,
@@ -464,9 +332,137 @@ impl Tray for StatusTray {
                 }
             }
         }
+    }
+}
+
+impl Tray for StatusTray {
+    fn id(&self) -> String {
+        env!("CARGO_PKG_NAME").into()
+    }
+
+    fn icon_name(&self) -> String {
+        TrayBatteryIconState::from_device_properties(self.device_properties.as_ref())
+            .linux_icon_name(
+                self.application_settings.monochrome_icons,
+                self.theme_name.as_ref(),
+            )
+            .to_string()
+    }
+
+    fn tool_tip(&self) -> ToolTip {
+        let Some(device_properties) = self.device_properties.as_ref() else {
+            return ToolTip {
+                title: format!("HyperHeadset v{}", env!("CARGO_PKG_VERSION")),
+                description: NO_COMPATIBLE_DEVICE.to_string(),
+                icon_name: TrayBatteryIconState::NoDevice.linux_icon_name(
+                    self.application_settings.monochrome_icons,
+                    self.theme_name.as_ref(),
+                ),
+                icon_pixmap: Vec::new(),
+            };
+        };
+        let description = if device_properties.connected.unwrap_or(false) {
+            device_properties
+                .to_string_with_padding(0)
+                .lines()
+                .filter(|l| !l.contains("Unknown"))
+                .collect::<Vec<&str>>()
+                .join("\n")
+        } else {
+            HEADSET_NOT_CONNECTED.to_string()
+        };
+
+        ToolTip {
+            title: device_properties
+                .device_name
+                .clone()
+                .unwrap_or("Unknown".to_string()),
+            description,
+            icon_name: TrayBatteryIconState::from_device_properties(Some(device_properties))
+                .linux_icon_name(
+                    self.application_settings.monochrome_icons,
+                    self.theme_name.as_ref(),
+                )
+                .to_string(),
+            icon_pixmap: Vec::new(),
+        }
+    }
+
+    fn menu(&self) -> Vec<MenuItem<Self>> {
+        let exit_icon = self.exit_icon();
+        let make_exit = || StandardItem {
+            label: "Quit".into(),
+            icon_name: exit_icon.into(),
+            activate: Box::new(|_| std::process::exit(0)),
+            ..Default::default()
+        };
+        let make_about = || {
+            let version_str = format!("HyperHeadset v{}", env!("CARGO_PKG_VERSION"));
+            let version_str_clone = version_str.clone();
+            let items: Vec<MenuItem<StatusTray>> = vec![
+                StandardItem {
+                    label: format!("{} (Copy)", version_str),
+                    enabled: true,
+                    activate: Box::new(move |_| {
+                        let _ = hyper_headset::copy_to_clipboard(&version_str_clone);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: "GitHub (Open URL)".into(),
+                    enabled: true,
+                    activate: Box::new(|_| {
+                        hyper_headset::open_url("https://github.com/LennardKittner/HyperHeadset");
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            ];
+            SubMenu {
+                label: "About".into(),
+                submenu: items,
+                ..Default::default()
+            }
+        };
+        let mut menu_items: Vec<MenuItem<Self>> = Vec::new();
+
+        let Some(device_properties) = self.device_properties.as_ref() else {
+            menu_items.push(
+                StandardItem {
+                    label: NO_COMPATIBLE_DEVICE.to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+            menu_items.push(MenuItem::Separator);
+            menu_items.push(make_about().into());
+            menu_items.push(make_exit().into());
+            return menu_items;
+        };
+
+        if !device_properties.connected.unwrap_or(false) {
+            menu_items.push(
+                StandardItem {
+                    label: HEADSET_NOT_CONNECTED.to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+            menu_items.push(MenuItem::Separator);
+            menu_items.push(make_about().into());
+            menu_items.push(make_exit().into());
+            return menu_items;
+        }
+        let properties = device_properties.get_properties();
+        self.create_menu_from_properties(&mut menu_items, properties);
+        menu_items.push(MenuItem::Separator);
+        let application_properties = self.application_settings.get_properties();
+        self.create_menu_from_properties(&mut menu_items, application_properties);
 
         menu_items.push(MenuItem::Separator);
-        menu_items.push(make_auto_switch().into());
         menu_items.push(make_about().into());
         menu_items.push(make_exit().into());
         menu_items

@@ -1,6 +1,6 @@
 // #![warn(missing_docs)]
 
-use std::time::Duration;
+use std::{fmt::Debug, time::Duration};
 
 #[cfg(target_os = "linux")]
 use std::{io, process::Command};
@@ -8,6 +8,8 @@ use std::{io, process::Command};
 #[cfg(all(target_os = "linux", feature = "eq-editor"))]
 use dialog::Choice;
 use dialog::DialogBox;
+
+use crate::{arguments::ApplicationEvent, devices::DeviceEvent};
 
 pub mod devices;
 #[cfg(feature = "eq-support")]
@@ -324,5 +326,59 @@ pub fn warn_eq_unavailable_once(can_set_equalizer: bool) {
                 "This headset supports EQ presets. Rebuild with --features eq-support to enable."
             )
         });
+    }
+}
+
+#[derive(Debug, Eq, PartialEq, Clone, Copy)]
+pub enum PropertyType {
+    ReadOnly,
+    AlwaysReadOnly,
+    ReadWrite,
+}
+
+#[derive(Debug)]
+pub enum PropertyDescriptorWrapper {
+    Int(PropertyDescriptor<u8>, &'static [u8]),
+    Bool(PropertyDescriptor<bool>),
+    String(PropertyDescriptor<String>),
+    #[cfg(feature = "eq-support")]
+    SelectEQ {
+        descriptor: PropertyDescriptor<String>,
+        options: Vec<String>,
+        active_preset: Option<String>,
+        synced: bool,
+    },
+}
+
+#[derive(Debug)]
+pub enum GenericEvent {
+    DeviceEvent(DeviceEvent),
+    ApplicationEvent(ApplicationEvent),
+    None,
+}
+
+impl GenericEvent {
+    pub fn is_none(&self) -> bool {
+        matches!(self, GenericEvent::None)
+    }
+}
+
+pub struct PropertyDescriptor<T: 'static> {
+    pub name: &'static str,
+    pub pretty_name: &'static str,
+    pub data: Option<T>,
+    pub suffix: &'static str,
+    pub property_type: PropertyType,
+    pub create_event: &'static (dyn Fn(T) -> GenericEvent + Send + Sync),
+}
+
+impl<T: Debug> Debug for PropertyDescriptor<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PropertyDescriptor")
+            .field("pretty_name", &self.pretty_name)
+            .field("data", &self.data)
+            .field("suffix", &self.suffix)
+            .field("property_type", &self.property_type)
+            .finish()
     }
 }

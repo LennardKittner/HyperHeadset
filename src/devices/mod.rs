@@ -9,7 +9,7 @@ pub mod cloud_iii_wireless;
 #[cfg(target_os = "linux")]
 use crate::socket_client::SocketClient;
 use crate::{
-    debug_println,
+    GenericEvent, PropertyDescriptor, PropertyDescriptorWrapper, PropertyType, debug_println,
     devices::{
         cloud_alpha_wireless::CloudAlphaWireless, cloud_flight_wireless::CloudFlightWireless,
         cloud_ii_core_wireless::CloudIICoreWireless, cloud_ii_wireless::CloudIIWireless,
@@ -508,47 +508,6 @@ impl DeviceState {
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Clone, Copy)]
-pub enum PropertyType {
-    ReadOnly,
-    AlwaysReadOnly,
-    ReadWrite,
-}
-
-#[derive(Debug)]
-pub enum PropertyDescriptorWrapper {
-    Int(PropertyDescriptor<u8>, &'static [u8]),
-    Bool(PropertyDescriptor<bool>),
-    String(PropertyDescriptor<String>),
-    #[cfg(feature = "eq-support")]
-    SelectEQ {
-        descriptor: PropertyDescriptor<String>,
-        options: Vec<String>,
-        active_preset: Option<String>,
-        synced: bool,
-    },
-}
-
-pub struct PropertyDescriptor<T: 'static> {
-    pub name: &'static str,
-    pub pretty_name: &'static str,
-    pub data: Option<T>,
-    pub suffix: &'static str,
-    pub property_type: PropertyType,
-    pub create_event: &'static (dyn Fn(T) -> Option<DeviceEvent> + Send + Sync),
-}
-
-impl<T: Debug> Debug for PropertyDescriptor<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PropertyDescriptor")
-            .field("pretty_name", &self.pretty_name)
-            .field("data", &self.data)
-            .field("suffix", &self.suffix)
-            .field("property_type", &self.property_type)
-            .finish()
-    }
-}
-
 impl DeviceProperties {
     pub fn new(product_id: u16, vendor_id: u16, device_name: Option<String>) -> DeviceProperties {
         DeviceProperties {
@@ -592,7 +551,7 @@ impl DeviceProperties {
                 data: self.charging.map(|c| c.to_string()),
                 suffix: "",
                 property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| None,
+                create_event: &|_| GenericEvent::None,
             }),
             PropertyDescriptorWrapper::Int(
                 PropertyDescriptor {
@@ -601,7 +560,7 @@ impl DeviceProperties {
                     data: self.battery_level,
                     suffix: "%",
                     property_type: PropertyType::AlwaysReadOnly,
-                    create_event: &|_| None,
+                    create_event: &|_| GenericEvent::None,
                 },
                 &[],
             ),
@@ -615,7 +574,7 @@ impl DeviceProperties {
                 } else {
                     PropertyType::ReadOnly
                 },
-                create_event: &move |mute| Some(DeviceEvent::Muted(mute)),
+                create_event: &move |mute| GenericEvent::DeviceEvent(DeviceEvent::Muted(mute)),
             }),
             PropertyDescriptorWrapper::Bool(PropertyDescriptor {
                 name: "mic_connected",
@@ -623,7 +582,7 @@ impl DeviceProperties {
                 data: self.mic_connected,
                 suffix: "",
                 property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| None,
+                create_event: &|_| GenericEvent::None,
             }),
             PropertyDescriptorWrapper::Int(
                 PropertyDescriptor {
@@ -633,15 +592,15 @@ impl DeviceProperties {
                         .automatic_shutdown_after
                         .map(|t| (t.as_secs() / 60) as u8),
                     suffix: "min",
-                    property_type: if self.can_set_mute {
+                    property_type: if self.can_set_automatic_shutdown {
                         PropertyType::ReadWrite
                     } else {
                         PropertyType::ReadOnly
                     },
                     create_event: &|t| {
-                        Some(DeviceEvent::AutomaticShutdownAfter(Duration::from_secs(
-                            t as u64 * 60,
-                        )))
+                        GenericEvent::DeviceEvent(DeviceEvent::AutomaticShutdownAfter(
+                            Duration::from_secs(t as u64 * 60),
+                        ))
                     },
                 },
                 &[0, 5, 10, 15, 20, 30, 40, 60],
@@ -653,7 +612,7 @@ impl DeviceProperties {
                     data: self.pairing_info,
                     suffix: "",
                     property_type: PropertyType::AlwaysReadOnly,
-                    create_event: &|_| None,
+                    create_event: &|_| GenericEvent::None,
                 },
                 &[],
             ),
@@ -663,7 +622,7 @@ impl DeviceProperties {
                 data: self.product_color.map(|c| c.to_string()),
                 suffix: "",
                 property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| None,
+                create_event: &|_| GenericEvent::None,
             }),
             PropertyDescriptorWrapper::Bool(PropertyDescriptor {
                 name: "side_tone_enabled",
@@ -675,7 +634,9 @@ impl DeviceProperties {
                 } else {
                     PropertyType::ReadOnly
                 },
-                create_event: &move |enable| Some(DeviceEvent::SideToneOn(enable)),
+                create_event: &move |enable| {
+                    GenericEvent::DeviceEvent(DeviceEvent::SideToneOn(enable))
+                },
             }),
             PropertyDescriptorWrapper::Int(
                 PropertyDescriptor {
@@ -688,7 +649,7 @@ impl DeviceProperties {
                     } else {
                         PropertyType::ReadOnly
                     },
-                    create_event: &|v| Some(DeviceEvent::SideToneVolume(v)),
+                    create_event: &|v| GenericEvent::DeviceEvent(DeviceEvent::SideToneVolume(v)),
                 },
                 &[0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250],
             ),
@@ -702,7 +663,9 @@ impl DeviceProperties {
                 } else {
                     PropertyType::ReadOnly
                 },
-                create_event: &move |enable| Some(DeviceEvent::SurroundSound(enable)),
+                create_event: &move |enable| {
+                    GenericEvent::DeviceEvent(DeviceEvent::SurroundSound(enable))
+                },
             }),
             PropertyDescriptorWrapper::Bool(PropertyDescriptor {
                 name: "voice_prompt_enabled",
@@ -714,7 +677,9 @@ impl DeviceProperties {
                 } else {
                     PropertyType::ReadOnly
                 },
-                create_event: &move |enable| Some(DeviceEvent::VoicePrompt(enable)),
+                create_event: &move |enable| {
+                    GenericEvent::DeviceEvent(DeviceEvent::VoicePrompt(enable))
+                },
             }),
             PropertyDescriptorWrapper::Bool(PropertyDescriptor {
                 name: "playback_muted",
@@ -726,7 +691,7 @@ impl DeviceProperties {
                 } else {
                     PropertyType::ReadOnly
                 },
-                create_event: &move |enable| Some(DeviceEvent::Silent(enable)),
+                create_event: &move |enable| GenericEvent::DeviceEvent(DeviceEvent::Silent(enable)),
             }),
             PropertyDescriptorWrapper::Bool(PropertyDescriptor {
                 name: "noise_gate_enabled",
@@ -738,7 +703,9 @@ impl DeviceProperties {
                 } else {
                     PropertyType::ReadOnly
                 },
-                create_event: &move |enable| Some(DeviceEvent::NoiseGateActive(enable)),
+                create_event: &move |enable| {
+                    GenericEvent::DeviceEvent(DeviceEvent::NoiseGateActive(enable))
+                },
             }),
             PropertyDescriptorWrapper::Bool(PropertyDescriptor {
                 name: "connected",
@@ -746,7 +713,7 @@ impl DeviceProperties {
                 data: self.connected,
                 suffix: "",
                 property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| None,
+                create_event: &|_| GenericEvent::None,
             }),
             #[cfg(feature = "eq-support")]
             PropertyDescriptorWrapper::SelectEQ {
@@ -766,7 +733,9 @@ impl DeviceProperties {
                     } else {
                         PropertyType::AlwaysReadOnly
                     },
-                    create_event: &|name| Some(DeviceEvent::EqualizerPreset(name)),
+                    create_event: &|name| {
+                        GenericEvent::DeviceEvent(DeviceEvent::EqualizerPreset(name))
+                    },
                 },
                 options: self.eq_preset_options.clone(),
                 active_preset: self.active_eq_preset.clone(),
