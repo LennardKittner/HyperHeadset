@@ -1,4 +1,4 @@
-use hyper_headset::devices::{ChargingStatus, DeviceProperties};
+use hyper_headset::headset::{ChargingStatus, DeviceProperties};
 
 #[cfg(target_os = "linux")]
 use freedesktop_icons::lookup;

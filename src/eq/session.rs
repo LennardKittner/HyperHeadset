@@ -4,9 +4,9 @@
 //! sync the active preset to the headset on connection transitions.
 
 use crate::debug_println;
-use crate::devices::{Device, DeviceEvent};
 use crate::eq::presets;
 use crate::eq::presets::ConfigWatcher;
+use crate::headset::{Device, DeviceEvent};
 
 pub struct EqSession {
     watcher: ConfigWatcher,

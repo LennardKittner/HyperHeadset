@@ -13,13 +13,11 @@ use tokio::sync::mpsc::Sender;
 use crate::arguments::{
     ApplicationArguments, ArgumentSet, MetaInfo, handle_arguments_async, prep_for_parsing,
 };
-use crate::async_device::AsyncHeadset;
 use crate::debug_log_error;
-use crate::devices::{DeviceError, DeviceProperties};
+use crate::headset::async_device::AsyncHeadset;
+use crate::headset::socket_client::get_socket_path;
+use crate::headset::{DeviceError, DeviceProperties};
 use crate::{CHANNEL_BUFFER_SIZE, debug_println};
-
-/// path to the socket
-pub const SOCKET_PATH: &str = "/hyper_headset.sock";
 
 /// how long to wait for a missing client
 const NEW_CONNECTION_TIMEOUT: Duration = Duration::from_millis(250);
@@ -73,17 +71,13 @@ async fn handle_client(
 impl SocketHandler {
     /// checks if the socket already present and a server is listening
     pub fn socket_present() -> bool {
-        let socket_path =
-            std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
+        let socket_path = get_socket_path();
         UnixStream::connect(socket_path).is_ok()
     }
 
     /// create a new socket and listen for clients
     pub async fn new() -> io::Result<SocketHandler> {
-        let socket_path =
-            std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
-
-        println!("Starting socket at {socket_path}");
+        let socket_path = get_socket_path();
 
         if std::fs::metadata(&socket_path).is_ok() {
             std::fs::remove_file(&socket_path)?;

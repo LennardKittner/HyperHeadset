@@ -6,29 +6,19 @@ pub mod cloud_ii_wireless_dts;
 pub mod cloud_iii_s_wireless;
 pub mod cloud_iii_wireless;
 
-#[cfg(target_os = "linux")]
-use crate::socket_client::SocketClient;
-use crate::{
-    GenericEvent, PropertyDescriptor, PropertyDescriptorWrapper, PropertyType, debug_println,
-    devices::{
-        cloud_alpha_wireless::CloudAlphaWireless, cloud_flight_wireless::CloudFlightWireless,
-        cloud_ii_core_wireless::CloudIICoreWireless, cloud_ii_wireless::CloudIIWireless,
-        cloud_ii_wireless_dts::CloudIIWirelessDTS, cloud_iii_s_wireless::CloudIIISWireless,
-        cloud_iii_wireless::CloudIIIWireless,
-    },
-    show_message,
+use self::{
+    cloud_alpha_wireless::CloudAlphaWireless, cloud_flight_wireless::CloudFlightWireless,
+    cloud_ii_core_wireless::CloudIICoreWireless, cloud_ii_wireless::CloudIIWireless,
+    cloud_ii_wireless_dts::CloudIIWirelessDTS, cloud_iii_s_wireless::CloudIIISWireless,
+    cloud_iii_wireless::CloudIIIWireless,
 };
+use super::{
+    DeviceError,
+    device_properties::{DeviceEvent, DeviceProperties},
+};
+use crate::debug_println;
 use hidapi::{HidApi, HidDevice, HidError};
-use serde::{Deserialize, Serialize};
-use serde_with::skip_serializing_none;
-use std::{
-    collections::HashSet,
-    fmt::{Debug, Display},
-    io,
-    sync::Arc,
-    time::Duration,
-};
-use thistermination::TerminationFull;
+use std::{collections::HashSet, fmt::Debug, time::Duration};
 
 const PASSIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(100);
 #[cfg(target_os = "windows")]
@@ -37,14 +27,6 @@ const ACTIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(200);
 const LATE_REPLY_TIME_OUT: Duration = Duration::from_millis(200);
 // Upper bound so a device that never stops sending can't stall an active refresh.
 const MAX_LATE_READS: usize = 8;
-
-pub fn format_int_value(value: u8, suffix: &str) -> String {
-    if value == 0 && suffix == "min" {
-        "never".to_string()
-    } else {
-        format!("{}{}", value, suffix)
-    }
-}
 
 type DeviceFactory = fn(DeviceState) -> Box<dyn Device + Send>;
 
@@ -94,137 +76,7 @@ const DEVICE_REGISTER: &[DeviceEntry] = &[
 
 const RESPONSE_BUFFER_SIZE: usize = 256;
 
-/// A connected headset, either over USB HID (the dongle) or, as a fallback on
-/// Linux, over Bluetooth. Frontends (tray, CLI) consume this uniformly via the
-/// small interface below, regardless of the underlying backend.
-pub enum Headset {
-    Hid(Box<dyn Device + Send>),
-    #[cfg(target_os = "linux")]
-    Bluetooth(crate::bluetooth::BluetoothHeadset),
-    #[cfg(target_os = "linux")]
-    SocketClient(SocketClient),
-}
-
-impl Headset {
-    /// Returns the underlying HID device when this headset is connected over the
-    /// dongle, or `None` when it is a Bluetooth fallback. Frontends use this to
-    /// gate HID-only features (e.g. the equalizer) without matching on the enum,
-    /// which would be an irrefutable pattern on platforms without a Bluetooth arm.
-    pub fn hid_mut(&mut self) -> Option<&mut Box<dyn Device + Send>> {
-        match self {
-            Headset::Hid(device) => Some(device),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(_) => None,
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(_) => None,
-        }
-    }
-
-    /// get the current properties
-    pub fn device_properties(&self) -> DeviceProperties {
-        match self {
-            Headset::Hid(device) => device.get_device_state().device_properties.clone(),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(bt) => bt.device_properties(),
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(socket_client) => socket_client.get_device_properties(),
-        }
-    }
-
-    /// refresh the state by querying the headset
-    pub fn active_refresh_state(&mut self) -> Result<(), DeviceError> {
-        match self {
-            Headset::Hid(device) => device.active_refresh_state(),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(bt) => bt.refresh(),
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(socket_client) => socket_client.refresh(),
-        }
-    }
-
-    /// refresh the state by listening for transitions form the headset
-    pub fn passive_refresh_state(&mut self) -> Result<(), DeviceError> {
-        match self {
-            Headset::Hid(device) => device.passive_refresh_state(),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(bt) => bt.refresh(),
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(socket_client) => socket_client.refresh(),
-        }
-    }
-
-    /// Waits up to `timeout` for reports the headset sends on its own and applies them, without
-    /// querying it. Only call this when `allow_passive_refresh` is true.
-    pub fn listen(&mut self, timeout: Duration) -> Result<ListenOutcome, DeviceError> {
-        match self {
-            Headset::Hid(device) => device.listen_for_updates(timeout),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(_) => Ok(ListenOutcome::Nothing),
-            //TODO: or handle
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(_) => Ok(ListenOutcome::Nothing),
-        }
-    }
-
-    /// whether passive refresh is allowed
-    pub fn allow_passive_refresh(&mut self) -> bool {
-        match self {
-            Headset::Hid(device) => device.allow_passive_refresh(),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(_) => false,
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(_) => true,
-        }
-    }
-
-    /// try to apply a command
-    /// it my fail if the device does not support the specific command
-    pub fn try_apply(&mut self, command: DeviceEvent) -> Result<(), String> {
-        match self {
-            Headset::Hid(device) => device.try_apply(command),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(_) => {
-                Err("This setting cannot be changed over Bluetooth".to_string())
-            }
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(socket_client) => socket_client.try_apply(command),
-        }
-    }
-
-    /// whether to refresh after and equalizer write
-    pub fn skip_refresh_after_eq_write(&self) -> bool {
-        match self {
-            Headset::Hid(device) => device.skip_refresh_after_eq_write(),
-            #[cfg(target_os = "linux")]
-            Headset::Bluetooth(_) => false,
-            #[cfg(target_os = "linux")]
-            Headset::SocketClient(_) => false,
-        }
-    }
-}
-
-/// Connect to a compatible headset: a USB HID dongle if present, otherwise
-/// (on Linux) fall back to a Bluetooth-connected HyperX headset.
-pub fn connect_compatible_device(no_socket: bool) -> Result<Headset, DeviceError> {
-    #[cfg(target_os = "linux")]
-    if !no_socket && let Ok(socket_client) = SocketClient::new() {
-        return Ok(Headset::SocketClient(socket_client));
-    }
-    match connect_hid_device() {
-        Ok(device) => Ok(Headset::Hid(device)),
-        Err(error) => {
-            #[cfg(target_os = "linux")]
-            {
-                if let Ok(Some(bt)) = crate::bluetooth::BluetoothHeadset::find() {
-                    return Ok(Headset::Bluetooth(bt));
-                }
-            }
-            Err(error)
-        }
-    }
-}
-
-fn connect_hid_device() -> Result<Box<dyn Device + Send>, DeviceError> {
+pub(super) fn connect_hid_device() -> Result<Box<dyn Device + Send>, DeviceError> {
     let all_product_ids: Vec<u16> = DEVICE_REGISTER
         .iter()
         .flat_map(|e| e.product_ids.iter().copied())
@@ -246,7 +98,7 @@ fn connect_hid_device() -> Result<Box<dyn Device + Send>, DeviceError> {
         let state = states
             .into_iter()
             .next()
-            .ok_or(DeviceError::NoDeviceFound())?;
+            .ok_or(DeviceError::NoDeviceFound(String::new()))?;
         eprintln!(
             "Connecting to {}",
             state
@@ -261,7 +113,7 @@ fn connect_hid_device() -> Result<Box<dyn Device + Send>, DeviceError> {
                 e.vendor_ids.contains(&state.device_properties.vendor_id)
                     && e.product_ids.contains(&state.device_properties.product_id)
             })
-            .ok_or(DeviceError::NoDeviceFound())?;
+            .ok_or(DeviceError::NoDeviceFound(String::new()))?;
 
         let mut device = (entry.factory)(state);
         device.init_capabilities();
@@ -337,48 +189,6 @@ pub struct DeviceState {
     pub active_refresh_attempted: bool,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeviceProperties {
-    pub product_id: u16,
-    pub vendor_id: u16,
-    pub device_name: Option<String>,
-    pub battery_level: Option<u8>,
-    pub charging: Option<ChargingStatus>,
-    pub muted: Option<bool>,
-    pub mic_connected: Option<bool>,
-    pub automatic_shutdown_after: Option<Duration>,
-    pub pairing_info: Option<u8>,
-    pub product_color: Option<Color>,
-    pub side_tone_on: Option<bool>,
-    pub side_tone_volume: Option<u8>,
-    pub surround_sound: Option<bool>,
-    pub voice_prompt_on: Option<bool>,
-    pub connected: Option<bool>,
-    pub silent: Option<bool>,
-    pub noise_gate_active: Option<bool>,
-    // EQ state — managed by the application, not queried from firmware
-    pub active_eq_preset: Option<String>,
-    pub eq_synced: Option<bool>,
-    pub eq_preset_options: Vec<String>,
-    // Capability flags - set once during device initialization
-    pub can_set_mute: bool,
-    pub can_set_surround_sound: bool,
-    pub can_set_side_tone: bool,
-    pub can_set_automatic_shutdown: bool,
-    pub can_set_side_tone_volume: bool,
-    pub can_set_voice_prompt: bool,
-    pub can_set_silent_mode: bool,
-    pub can_set_equalizer: bool,
-    pub can_set_noise_gate: bool,
-}
-
-impl Display for DeviceProperties {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.to_string_with_readonly_info(25))
-    }
-}
-
 impl DeviceState {
     pub fn new(product_ids: &[u16], vendor_ids: &[u16]) -> Result<Vec<Self>, DeviceError> {
         let hid_api = HidApi::new()?;
@@ -434,6 +244,7 @@ impl DeviceState {
             .collect();
 
         if device_candidates.is_empty() {
+            let mut potential_device_message = String::new();
             if !potential_devices.is_empty() {
                 let names = potential_devices
                     .iter()
@@ -447,12 +258,19 @@ impl DeviceState {
                     })
                     .collect::<Vec<String>>()
                     .join(",\n");
-                static SHOW_WARNING: std::sync::Once = std::sync::Once::new();
-                SHOW_WARNING.call_once(|| {show_message(&format!("Found the following HyperX device{}: [\n{}\n]\nHowever, either {} not supported or the product ID is not yet known.",
-                    if potential_devices.len() > 1 { "s" } else { "" }, names, if potential_devices.len() > 1 { "they are" } else { "it is" }))});
+                potential_device_message = format!(
+                    "Found the following HyperX device{}: [\n{}\n]\nHowever, either {} not supported or the product ID is not yet known.",
+                    if potential_devices.len() > 1 { "s" } else { "" },
+                    names,
+                    if potential_devices.len() > 1 {
+                        "they are"
+                    } else {
+                        "it is"
+                    }
+                );
             }
             error?;
-            return Err(DeviceError::NoDeviceFound());
+            return Err(DeviceError::NoDeviceFound(potential_device_message));
         }
 
         Ok(device_candidates
@@ -508,378 +326,6 @@ impl DeviceState {
     }
 }
 
-impl DeviceProperties {
-    pub fn new(product_id: u16, vendor_id: u16, device_name: Option<String>) -> DeviceProperties {
-        DeviceProperties {
-            product_id,
-            vendor_id,
-            device_name,
-            battery_level: None,
-            charging: None,
-            muted: None,
-            mic_connected: None,
-            automatic_shutdown_after: None,
-            pairing_info: None,
-            product_color: None,
-            side_tone_on: None,
-            side_tone_volume: None,
-            surround_sound: None,
-            voice_prompt_on: None,
-            connected: None,
-            silent: None,
-            noise_gate_active: None,
-            can_set_mute: false,
-            can_set_surround_sound: false,
-            can_set_side_tone: false,
-            can_set_automatic_shutdown: false,
-            can_set_side_tone_volume: false,
-            can_set_voice_prompt: false,
-            can_set_silent_mode: false,
-            can_set_equalizer: false,
-            can_set_noise_gate: false,
-            active_eq_preset: None,
-            eq_synced: None,
-            eq_preset_options: Vec::new(),
-        }
-    }
-
-    pub fn get_properties(&self) -> Vec<PropertyDescriptorWrapper> {
-        vec![
-            PropertyDescriptorWrapper::String(PropertyDescriptor {
-                name: "charging_status",
-                pretty_name: "Charging status",
-                data: self.charging.map(|c| c.to_string()),
-                suffix: "",
-                property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| GenericEvent::None,
-            }),
-            PropertyDescriptorWrapper::Int(
-                PropertyDescriptor {
-                    name: "battery_level",
-                    pretty_name: "Battery level",
-                    data: self.battery_level,
-                    suffix: "%",
-                    property_type: PropertyType::AlwaysReadOnly,
-                    create_event: &|_| GenericEvent::None,
-                },
-                &[],
-            ),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "mic_muted",
-                pretty_name: "Muted",
-                data: self.muted,
-                suffix: "",
-                property_type: if self.can_set_mute {
-                    PropertyType::ReadWrite
-                } else {
-                    PropertyType::ReadOnly
-                },
-                create_event: &move |mute| GenericEvent::DeviceEvent(DeviceEvent::Muted(mute)),
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "mic_connected",
-                pretty_name: "Mic connected",
-                data: self.mic_connected,
-                suffix: "",
-                property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| GenericEvent::None,
-            }),
-            PropertyDescriptorWrapper::Int(
-                PropertyDescriptor {
-                    name: "automatic_shutdown_interval",
-                    pretty_name: "Automatic shutdown after",
-                    data: self
-                        .automatic_shutdown_after
-                        .map(|t| (t.as_secs() / 60) as u8),
-                    suffix: "min",
-                    property_type: if self.can_set_automatic_shutdown {
-                        PropertyType::ReadWrite
-                    } else {
-                        PropertyType::ReadOnly
-                    },
-                    create_event: &|t| {
-                        GenericEvent::DeviceEvent(DeviceEvent::AutomaticShutdownAfter(
-                            Duration::from_secs(t as u64 * 60),
-                        ))
-                    },
-                },
-                &[0, 5, 10, 15, 20, 30, 40, 60],
-            ),
-            PropertyDescriptorWrapper::Int(
-                PropertyDescriptor {
-                    name: "pairing_info",
-                    pretty_name: "Pairing info",
-                    data: self.pairing_info,
-                    suffix: "",
-                    property_type: PropertyType::AlwaysReadOnly,
-                    create_event: &|_| GenericEvent::None,
-                },
-                &[],
-            ),
-            PropertyDescriptorWrapper::String(PropertyDescriptor {
-                name: "product_color",
-                pretty_name: "Product color",
-                data: self.product_color.map(|c| c.to_string()),
-                suffix: "",
-                property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| GenericEvent::None,
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "side_tone_enabled",
-                pretty_name: "Side tone",
-                data: self.side_tone_on,
-                suffix: "",
-                property_type: if self.can_set_side_tone {
-                    PropertyType::ReadWrite
-                } else {
-                    PropertyType::ReadOnly
-                },
-                create_event: &move |enable| {
-                    GenericEvent::DeviceEvent(DeviceEvent::SideToneOn(enable))
-                },
-            }),
-            PropertyDescriptorWrapper::Int(
-                PropertyDescriptor {
-                    name: "side_tone_volume",
-                    pretty_name: "Side tone volume",
-                    data: self.side_tone_volume,
-                    suffix: "",
-                    property_type: if self.can_set_side_tone_volume {
-                        PropertyType::ReadWrite
-                    } else {
-                        PropertyType::ReadOnly
-                    },
-                    create_event: &|v| GenericEvent::DeviceEvent(DeviceEvent::SideToneVolume(v)),
-                },
-                &[0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250],
-            ),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "surround_sound_enabled",
-                pretty_name: "Surround sound",
-                data: self.surround_sound,
-                suffix: "",
-                property_type: if self.can_set_surround_sound {
-                    PropertyType::ReadWrite
-                } else {
-                    PropertyType::ReadOnly
-                },
-                create_event: &move |enable| {
-                    GenericEvent::DeviceEvent(DeviceEvent::SurroundSound(enable))
-                },
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "voice_prompt_enabled",
-                pretty_name: "Voice prompt",
-                data: self.voice_prompt_on,
-                suffix: "",
-                property_type: if self.can_set_voice_prompt {
-                    PropertyType::ReadWrite
-                } else {
-                    PropertyType::ReadOnly
-                },
-                create_event: &move |enable| {
-                    GenericEvent::DeviceEvent(DeviceEvent::VoicePrompt(enable))
-                },
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "playback_muted",
-                pretty_name: "Playback muted",
-                data: self.silent,
-                suffix: "",
-                property_type: if self.can_set_silent_mode {
-                    PropertyType::ReadWrite
-                } else {
-                    PropertyType::ReadOnly
-                },
-                create_event: &move |enable| GenericEvent::DeviceEvent(DeviceEvent::Silent(enable)),
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "noise_gate_enabled",
-                pretty_name: "Noise gate active",
-                data: self.noise_gate_active,
-                suffix: "",
-                property_type: if self.can_set_noise_gate {
-                    PropertyType::ReadWrite
-                } else {
-                    PropertyType::ReadOnly
-                },
-                create_event: &move |enable| {
-                    GenericEvent::DeviceEvent(DeviceEvent::NoiseGateActive(enable))
-                },
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "connected",
-                pretty_name: "Connected",
-                data: self.connected,
-                suffix: "",
-                property_type: PropertyType::AlwaysReadOnly,
-                create_event: &|_| GenericEvent::None,
-            }),
-            #[cfg(feature = "eq-support")]
-            PropertyDescriptorWrapper::SelectEQ {
-                descriptor: PropertyDescriptor {
-                    name: "active_eq_preset",
-                    pretty_name: "Active EQ preset",
-                    data: self.active_eq_preset.as_ref().map(|name| {
-                        if self.eq_synced == Some(true) {
-                            name.clone()
-                        } else {
-                            format!("{} (not synced)", name)
-                        }
-                    }),
-                    suffix: "",
-                    property_type: if self.can_set_equalizer {
-                        PropertyType::ReadWrite
-                    } else {
-                        PropertyType::AlwaysReadOnly
-                    },
-                    create_event: &|name| {
-                        GenericEvent::DeviceEvent(DeviceEvent::EqualizerPreset(name))
-                    },
-                },
-                options: self.eq_preset_options.clone(),
-                active_preset: self.active_eq_preset.clone(),
-                synced: self.eq_synced.unwrap_or(false),
-            },
-        ]
-    }
-
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(&self).unwrap_or("Serialization failed".to_string())
-    }
-
-    pub fn to_string_with_padding(&self, padding: usize) -> String {
-        self.get_properties()
-            .iter()
-            .filter_map(|prop| {
-                let (name, data, suffix) = match prop {
-                    PropertyDescriptorWrapper::Int(property_descriptor, _) => (
-                        property_descriptor.pretty_name,
-                        &property_descriptor
-                            .data
-                            .map(|v| format_int_value(v, property_descriptor.suffix)),
-                        "",
-                    ),
-                    PropertyDescriptorWrapper::Bool(property_descriptor) => (
-                        property_descriptor.pretty_name,
-                        &property_descriptor.data.map(|v| v.to_string()),
-                        property_descriptor.suffix,
-                    ),
-                    PropertyDescriptorWrapper::String(property_descriptor) => (
-                        property_descriptor.pretty_name,
-                        &property_descriptor.data,
-                        property_descriptor.suffix,
-                    ),
-                    #[cfg(feature = "eq-support")]
-                    PropertyDescriptorWrapper::SelectEQ { descriptor, .. } => {
-                        (descriptor.pretty_name, &descriptor.data, descriptor.suffix)
-                    }
-                };
-                data.as_ref()
-                    .map(|data| format!("{:<padding$} {}{}", name.to_string() + ":", data, suffix))
-            })
-            .collect::<Vec<String>>()
-            .join("\n")
-    }
-
-    pub fn to_string_with_readonly_info(&self, padding: usize) -> String {
-        self.get_properties()
-            .iter()
-            .filter_map(|prop| {
-                let (name, data, suffix, property_type) = match prop {
-                    PropertyDescriptorWrapper::Int(property_descriptor, _) => (
-                        property_descriptor.pretty_name,
-                        &property_descriptor
-                            .data
-                            .map(|v| format_int_value(v, property_descriptor.suffix)),
-                        "",
-                        property_descriptor.property_type,
-                    ),
-                    PropertyDescriptorWrapper::Bool(property_descriptor) => (
-                        property_descriptor.pretty_name,
-                        &property_descriptor.data.map(|v| v.to_string()),
-                        property_descriptor.suffix,
-                        property_descriptor.property_type,
-                    ),
-                    PropertyDescriptorWrapper::String(property_descriptor) => (
-                        property_descriptor.pretty_name,
-                        &property_descriptor.data,
-                        property_descriptor.suffix,
-                        property_descriptor.property_type,
-                    ),
-                    #[cfg(feature = "eq-support")]
-                    PropertyDescriptorWrapper::SelectEQ { descriptor, .. } => (
-                        descriptor.pretty_name,
-                        &descriptor.data,
-                        descriptor.suffix,
-                        descriptor.property_type,
-                    ),
-                };
-
-                data.as_ref().map(|data| {
-                    let readonly_marker = if property_type == PropertyType::ReadOnly {
-                        " (read-only)"
-                    } else {
-                        ""
-                    };
-                    format!(
-                        "{:<padding$} {}{}{}",
-                        name.to_string() + ":",
-                        data,
-                        suffix,
-                        readonly_marker
-                    )
-                })
-            })
-            .collect::<Vec<String>>()
-            .join("\n")
-    }
-}
-
-#[derive(TerminationFull, Serialize, Deserialize, Clone)]
-pub enum DeviceError {
-    #[serde(skip_serializing)]
-    #[serde(skip_deserializing)]
-    #[termination(msg("{0:?}"))]
-    HidError(Arc<HidError>),
-    #[serde(skip_serializing)]
-    #[serde(skip_deserializing)]
-    #[termination(msg("{0:?}"))]
-    IoError(Arc<io::Error>),
-    #[termination(msg("No device found."))]
-    NoDeviceFound(),
-    #[termination(msg("No response. Is the headset turned on?"))]
-    HeadSetOff(),
-    #[termination(msg("No response."))]
-    NoResponse(),
-    #[termination(msg("Unknown response: {0:?} with length: {1:?}"))]
-    UnknownResponse([u8; 8], usize),
-}
-
-impl From<HidError> for DeviceError {
-    fn from(e: HidError) -> Self {
-        Self::HidError(Arc::new(e))
-    }
-}
-
-impl From<io::Error> for DeviceError {
-    fn from(e: io::Error) -> Self {
-        Self::IoError(Arc::new(e))
-    }
-}
-
-impl DeviceError {
-    /// an error that does not require reconnecting to the device
-    pub fn is_minor_error(&self) -> bool {
-        matches!(
-            self,
-            DeviceError::HeadSetOff()
-                | DeviceError::NoResponse()
-                | DeviceError::UnknownResponse(_, _)
-        )
-    }
-}
-
 /// What a listen for reports the headset sends on its own picked up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListenOutcome {
@@ -890,123 +336,6 @@ pub enum ListenOutcome {
     /// Reports arrived and were applied, and one said the headset just connected, so the state
     /// should be actively refreshed.
     Connected,
-}
-
-#[derive(Debug, Clone)]
-pub enum DeviceEvent {
-    BatterLevel(u8),
-    Muted(bool),
-    MicConnected(bool),
-    Charging(ChargingStatus),
-    AutomaticShutdownAfter(Duration),
-    PairingInfo(u8),
-    ProductColor(Color),
-    SideToneOn(bool),
-    SideToneVolume(u8),
-    VoicePrompt(bool),
-    WirelessConnected(bool),
-    SurroundSound(bool),
-    Silent(bool),
-    RequireSIRKReset(bool),
-    NoiseGateActive(bool),
-    EqualizerPreset(String),
-}
-
-impl Display for DeviceEvent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                DeviceEvent::BatterLevel(v) => format!("battery_level {}", v),
-                DeviceEvent::Muted(v) => format!("mute {}", v),
-                DeviceEvent::MicConnected(v) => format!("mic_connected {}", v),
-                DeviceEvent::Charging(charging_status) => format!("charging {}", charging_status),
-                DeviceEvent::AutomaticShutdownAfter(duration) => {
-                    format!("automatic_shutdown {}", duration.as_secs() / 60)
-                }
-                DeviceEvent::PairingInfo(v) => format!("pairing_info {}", v),
-                DeviceEvent::ProductColor(color) => format!("product_color {}", color),
-                DeviceEvent::SideToneOn(v) => format!("enable_side_tone {}", v),
-                DeviceEvent::SideToneVolume(v) => format!("side_tone_volume {}", v),
-                DeviceEvent::VoicePrompt(v) => format!("enable_voice_prompt {}", v),
-                DeviceEvent::WirelessConnected(v) => format!("wireless_connected {}", v),
-                DeviceEvent::SurroundSound(v) => format!("surround_sound {}", v),
-                DeviceEvent::Silent(v) => format!("mute_playback {}", v),
-                DeviceEvent::RequireSIRKReset(v) => format!("require_sirk_reset {}", v),
-                DeviceEvent::NoiseGateActive(v) => format!("activate_noise_gate {}", v),
-                DeviceEvent::EqualizerPreset(v) => format!("eq_profile {}", v),
-            }
-        )
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Color {
-    BlackBlack,
-    WhiteWhite,
-    BlackRed,
-    UnknownColor(u8),
-}
-
-impl Display for Color {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Color::BlackBlack => "Black".to_string(),
-                Color::WhiteWhite => "White".to_string(),
-                Color::BlackRed => "Red".to_string(),
-                Color::UnknownColor(n) => format!("Unknown color {}", n),
-            }
-        )
-    }
-}
-
-impl From<u8> for Color {
-    fn from(color: u8) -> Self {
-        match color {
-            0 => Color::BlackBlack,
-            1 => Color::WhiteWhite,
-            2 => Color::BlackRed,
-            _ => Color::UnknownColor(color),
-        }
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ChargingStatus {
-    NotCharging,
-    Charging,
-    FullyCharged,
-    ChargeError,
-}
-
-impl Display for ChargingStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                ChargingStatus::NotCharging => "Not charging",
-                ChargingStatus::Charging => "Charging",
-                ChargingStatus::FullyCharged => "Fully charged",
-                ChargingStatus::ChargeError => "Charging error!",
-            }
-        )
-    }
-}
-
-impl From<u8> for ChargingStatus {
-    fn from(value: u8) -> ChargingStatus {
-        match value {
-            0 => ChargingStatus::NotCharging,
-            1 => ChargingStatus::Charging,
-            2 => ChargingStatus::FullyCharged,
-            _ => ChargingStatus::ChargeError,
-        }
-    }
 }
 
 pub trait Device {

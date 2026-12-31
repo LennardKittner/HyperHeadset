@@ -11,41 +11,57 @@ keywords = ["battery-monitor", "headset", "headset-control", "hyperx", "tray-app
 categories = ["command-line-utilities"]
 
 [dependencies]
-clap = { version = "4.5.32", features = ["derive"] }
-enigo = "0.6.1"
+clap = { version = "4.5.32", features = ["derive"], optional = true }
+enigo = { version = "0.6.1", optional = true }
 hidapi = { version = "2.6.6", features = ["linux-static-hidraw", "illumos-static-libusb", "macos-shared-device"] }
 thistermination = "1.0.0"
-serde = { version = "1", features = ["derive"]}
-serde_json = { version = "1"}
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
 dirs = { version = "6", optional = true }
 notify = { version = "8", optional = true }
 ratatui = { version = "0.30", optional = true }
 crossterm = { version = "0.29", optional = true }
-cfg-if = "1.0.4"
-tokio = { version = "1.53.1", features = ["io-std", "io-util"] }
+tokio = { version = "1.53.1", default-features = false, features = ["sync"] }
 serde_with = "3.22.0"
 
-[features]
-default = []
-eq-support = ["dirs", "notify"]
-eq-editor = ["eq-support", "ratatui", "crossterm"]
-
 [target.'cfg(target_os = "linux")'.dependencies]
-dialog = "0.3.0"
-ksni = "0.3.6"
-shell-escape = "0.1.5"
+dialog = { version = "0.3.0", optional = true }
+ksni = { version = "0.3.6", optional = true }
+shell-escape = { version = "0.1.5", optional = true }
+similar = { version = "3.2.0", optional = true }
 dbus = "0.9"
-freedesktop-icons = "0.4.0"
-linicon = "2.3.0"
-similar = "3.2.0"
+freedesktop-icons = { version = "0.4.0", optional = true }
+linicon = { version = "2.3.0", optional = true }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-tray-icon = "0.24.2"
-winit = "0.30.13"
+tray-icon = { version = "0.24.2", optional = true }
+winit = { version = "0.30.13", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-image = "0.25.10"
-winreg = "0.56.0"
-windows = { version = "0.62.2", features = [
-    "Win32_System_LibraryLoader",
-] }
+image = { version = "0.25.10", optional = true }
+winreg = { version = "0.56.0", optional = true }
+windows = { version = "0.62.2", optional = true, features = ["Win32_System_LibraryLoader"] }
+
+[features]
+default = ["app", "tray"]
+app = [
+    "dep:clap", "dep:shell-escape", "dep:similar", "dep:dialog",
+    "tokio/io-std", "tokio/io-util", "tokio/net", "tokio/time",
+    "tokio/rt", "tokio/macros", "tokio/rt-multi-thread",
+]
+tray = [
+    "app", "dep:enigo", "dep:ksni", "dep:freedesktop-icons", "dep:linicon",
+    "dep:tray-icon", "dep:winit", "dep:image", "dep:winreg", "dep:windows",
+]
+eq-support = ["dep:dirs", "dep:notify"]
+eq-editor = ["eq-support", "app", "dep:ratatui", "dep:crossterm"]
+
+[[bin]]
+name = "hyper_headset"
+path = "src/main.rs"
+required-features = ["tray"]
+
+[[bin]]
+name = "hyper_headset_cli"
+path = "src/bin/hyper_headset_cli/main.rs"
+required-features = ["app"]

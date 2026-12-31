@@ -4,8 +4,15 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, RwLock};
 
 use crate::debug_log_error;
-use crate::devices::{DeviceError, DeviceEvent, DeviceProperties};
-use crate::socket_server::SOCKET_PATH;
+use crate::headset::{DeviceError, DeviceEvent, DeviceProperties};
+
+/// name of the socket it will be crated at XDG_RUNTIME_DIR/run
+pub const SOCKET_NAME: &str = "/hyper_headset.sock";
+
+/// returns the socket path
+pub fn get_socket_path() -> String {
+    std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_NAME
+}
 
 /// Lets the application interface with the server as a client
 pub struct SocketClient {
@@ -70,8 +77,7 @@ impl SocketClient {
 
     /// create a new client and connect the server
     pub fn new() -> io::Result<SocketClient> {
-        let socket_path =
-            std::env::var("XDG_RUNTIME_DIR").unwrap_or("/run".to_string()) + SOCKET_PATH;
+        let socket_path = get_socket_path();
         let mut command_socket = UnixStream::connect(&socket_path)?;
         let update_socket = UnixStream::connect(&socket_path)?;
         let initial_state = SocketClient::get_state(&mut command_socket)?;
@@ -93,7 +99,7 @@ impl SocketClient {
                 Ok(())
             }
             Some(Err(e)) => Err(e.clone()),
-            None => Err(DeviceError::NoDeviceFound())?,
+            None => Err(DeviceError::NoDeviceFound(String::new()))?,
         }
     }
 

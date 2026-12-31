@@ -3,18 +3,12 @@ const SHOW_ALL_OPTIONS: bool = false;
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
-    sync::{LazyLock, OnceLock},
+    sync::LazyLock,
     time::Duration,
 };
 
-use crate::{
-    async_device::AsyncHeadset,
-    devices::{DeviceEvent, DeviceProperties, Headset},
-};
+use crate::headset::{DeviceEvent, DeviceProperties, Headset, async_device::AsyncHeadset};
 use clap::{CommandFactory, Parser};
-
-/// Whether the app should use verbose logging
-pub static VERBOSE: OnceLock<bool> = OnceLock::new();
 
 /// Keywords used in program arguments
 static KEYWORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
@@ -65,13 +59,6 @@ impl ArgumentSet {
             }
         }
     }
-}
-
-#[derive(Debug)]
-pub enum ApplicationEvent {
-    SyncSystemMute(bool),
-    MonochromeIcons(bool),
-    AutoSwitchAudio(bool),
 }
 
 #[derive(Debug, Parser, Clone)]

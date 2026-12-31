@@ -1,18 +1,26 @@
 #[cfg(feature = "eq-editor")]
 mod eq_editor;
 
-use std::io::{self, Write};
-use std::time::Duration;
-
 use clap::Parser;
+use hyper_headset::VERBOSE;
 use hyper_headset::arguments::{ArgumentSet, MetaInfo, handle_arguments_async, prep_for_parsing};
-use hyper_headset::async_device::AsyncHeadset;
-use hyper_headset::devices::Headset;
+use hyper_headset::headset::async_device::AsyncHeadset;
+#[cfg(target_os = "linux")]
+use hyper_headset::headset::socket_client::get_socket_path;
+use hyper_headset::headset::{ConnectOptions, DeviceError, Headset};
+#[cfg(target_os = "linux")]
+use hyper_headset::udev_rule::run_udev_startup_checks;
 use hyper_headset::{
-    arguments::{ApplicationArguments, VERBOSE, create_command_for_headset, handle_arguments},
-    devices::connect_compatible_device,
+    arguments::{ApplicationArguments, create_command_for_headset, handle_arguments},
+    headset::connect_compatible_device,
 };
+use std::io::{self, Write};
+#[cfg(feature = "eq-support")]
+use std::ptr::eq;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::select;
+use tokio::time;
 
 /// handle commands received via std in and print the answer
 async fn handle_std_in(input: &str, device: &mut AsyncHeadset, cli_subscriber: &mut bool) {
@@ -50,7 +58,7 @@ async fn handle_std_in(input: &str, device: &mut AsyncHeadset, cli_subscriber: &
 fn update_cli_subscriber(device: &mut AsyncHeadset) {
     let properties = device
         .device_properties()
-        .ok_or(hyper_headset::devices::DeviceError::NoDeviceFound());
+        .ok_or(DeviceError::NoDeviceFound(String::new()));
     match properties {
         Ok(properties) => println!("{}", properties.to_json()),
         Err(e) => {
@@ -65,21 +73,27 @@ async fn run_server_loop(
     previous_device: Option<Headset>,
     refresh_interval: Duration,
 ) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
     use hyper_headset::socket_server::SocketHandler;
-    use tokio::{select, time};
 
     #[cfg(target_os = "linux")]
     let mut socket_handler = if !SocketHandler::socket_present() {
+        println!("Starting socket at {}", get_socket_path());
         Some(SocketHandler::new().await?)
     } else {
         None
     };
     let mut std_in_reader = BufReader::new(tokio::io::stdin());
 
+    let connect_options = ConnectOptions {
+        #[cfg(target_os = "linux")]
+        use_socket: socket_handler.is_none(),
+    };
+
     let mut device = if let Some(previous_device) = previous_device {
-        AsyncHeadset::from_sync_device(socket_handler.is_some(), previous_device)
+        AsyncHeadset::from_sync_device(connect_options, previous_device)
     } else {
-        AsyncHeadset::new(socket_handler.is_some())
+        AsyncHeadset::new(connect_options)
     };
     let mut cli_subscriber = false;
 
@@ -102,7 +116,7 @@ async fn run_server_loop(
                     .update_subscribers(
                         &device
                             .device_properties()
-                            .ok_or(hyper_headset::devices::DeviceError::NoDeviceFound()),
+                            .ok_or(DeviceError::NoDeviceFound(String::new())),
                     )
                     .await;
                 if cli_subscriber {
@@ -471,26 +485,18 @@ fn handle_cli_interaction(device: &mut Headset) {
 
 fn main() {
     #[cfg(target_os = "linux")]
-    {
-        use hyper_headset::udev_rule::act_as_askpass_handler;
-        use hyper_headset::udev_rule::prompt_user_for_udev_rule;
-
-        if let Ok(name) = std::env::current_exe()
-            && let Some(name) = name.to_str()
-            && let Ok(askpass) = std::env::var("SUDO_ASKPASS")
-            && name == askpass
-        {
-            act_as_askpass_handler();
-        }
-        prompt_user_for_udev_rule();
-    }
+    run_udev_startup_checks();
 
     // prep help without any headset specific options
     let args = ApplicationArguments::parse();
 
     let _ = VERBOSE.set(args.verbose);
+    let connect_options = ConnectOptions {
+        #[cfg(target_os = "linux")]
+        use_socket: true,
+    };
 
-    let mut device = connect_compatible_device(false);
+    let mut device = connect_compatible_device(&connect_options);
 
     // print help with headset specific options
     if args.help {

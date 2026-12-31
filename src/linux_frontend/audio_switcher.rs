@@ -1,8 +1,8 @@
 use std::io;
 use std::process::Command;
 
-use crate::debug_println;
-use crate::devices::DeviceProperties;
+use hyper_headset::debug_println;
+use hyper_headset::headset::DeviceProperties;
 
 /// An audio output sink reported by PulseAudio / PipeWire (`pactl list sinks`).
 #[derive(Debug, Clone, PartialEq, Eq)]

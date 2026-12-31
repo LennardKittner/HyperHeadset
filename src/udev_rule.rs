@@ -3,7 +3,7 @@ use std::{fs, io, process::Command, time::Duration};
 use dialog::{Choice, DialogBox};
 use similar::TextDiff;
 
-use crate::{debug_println, show_message};
+use crate::debug_println;
 
 pub const UDEV_RULE_PATH_ETC: &str = "/etc/udev/rules.d/99-HyperHeadset.rules";
 pub const UDEV_RULE_PATH_USR_LIB: &str = "/usr/lib/udev/rules.d/99-HyperHeadset.rules";
@@ -11,15 +11,27 @@ pub const UDEV_RULES: &str = include_str!("./../99-HyperHeadset.rules");
 pub const NO_AUTO_UDEV_ENV: &str = "HYPERHEADSET_NO_AUTO_UDEV";
 pub const RULE_CREATION_DELY: Duration = Duration::from_millis(500);
 
+/// show a message to the user this can happen via the terminal or GUI depending on how the
+/// application was launched
+fn show_message(message: &str) {
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        println!("{message}");
+    } else {
+        let _ = dialog::Message::new(message.to_string())
+            .title("HyperHeadset")
+            .show();
+    }
+}
+
 /// describes the state of a udev rule
 #[derive(Debug)]
-enum RuleState {
+pub enum RuleState {
     RuleExists(bool),
     RuleMatch(bool),
 }
 
 /// Check whether a rule exists and matches
-fn check_rule(path: &str, rules: &str) -> RuleState {
+pub fn check_rule(path: &str, rules: &str) -> RuleState {
     use std::fs;
 
     let mut rule_state;
@@ -214,4 +226,17 @@ pub fn prompt_user_for_udev_rule() {
             );
         }
     }
+}
+
+/// prompts user for udev rules and uses this program ask sudo ask pass helper
+pub fn run_udev_startup_checks() {
+    if let Ok(name) = std::env::current_exe()
+        && let Some(name) = name.to_str()
+        && let Ok(askpass) = std::env::var("SUDO_ASKPASS")
+        && name == askpass
+    {
+        act_as_askpass_handler();
+    }
+
+    prompt_user_for_udev_rule();
 }

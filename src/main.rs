@@ -1,32 +1,23 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 #[cfg(target_os = "linux")]
-mod status_tray;
-#[cfg(target_os = "linux")]
-mod system_mute;
-
+mod linux_frontend;
 #[cfg(not(target_os = "linux"))]
-mod status_tray_not_linux;
-
-#[cfg(not(target_os = "macos"))]
-mod tray_battery_icon_state;
+mod non_linux_frontend;
 
 #[cfg(target_os = "linux")]
-mod linux_main;
-#[cfg(target_os = "windows")]
-mod windows_main;
+use crate::linux_frontend::linux_main::mmain;
+#[cfg(not(target_os = "linux"))]
+use crate::non_linux_frontend::non_linux_main::mmain;
 
-#[cfg(target_os = "linux")]
-use crate::linux_main::mmain;
-#[cfg(target_os = "windows")]
-use crate::windows_main::mmain;
+mod frontend;
 
 //TODO:
 // - handle eq stuff
 // - README
 // - decide what should be pub and what pub(crate)
-// - move more stuff into modules
 // - persist setting to file probably the application argument struct
+// - logging use standard crate
 //
 // Windows
 // - one todo in code

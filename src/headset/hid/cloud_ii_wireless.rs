@@ -1,6 +1,6 @@
 use crate::{
     debug_println,
-    devices::{ChargingStatus, Device, DeviceError, DeviceEvent, DeviceState},
+    headset::{ChargingStatus, Device, DeviceError, DeviceEvent, DeviceState},
 };
 use std::time::Duration;
 

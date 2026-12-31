@@ -1,6 +1,49 @@
+#[cfg(target_os = "linux")]
+use std::io;
+use std::process::Command;
 /// How long to wait for the system mute to follow the first MicMute press before deciding that
 /// nothing handles the key.
 const MIC_MUTE_KEY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Returns whether the default microphone is muted, or `None` if `pactl` is unavailable or
+/// fails.
+pub fn is_default_microphone_muted() -> Option<bool> {
+    let output = Command::new("pactl")
+        .args(["get-source-mute", "@DEFAULT_SOURCE@"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // Output looks like "Mute: yes"; the value isn't translated.
+    match String::from_utf8_lossy(&output.stdout)
+        .split(':')
+        .nth(1)?
+        .trim()
+    {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Mutes or unmutes the default microphone with `pactl`.
+#[cfg(target_os = "linux")]
+pub fn set_default_microphone_mute(muted: bool) -> io::Result<()> {
+    let status = Command::new("pactl")
+        .args([
+            "set-source-mute",
+            "@DEFAULT_SOURCE@",
+            if muted { "1" } else { "0" },
+        ])
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "pactl set-source-mute exited with {status}"
+        )));
+    }
+    Ok(())
+}
 
 /// Makes the system mute follow the headset's by pressing MicMute, for `--press-mute-key`.
 pub struct SystemMute {
@@ -20,7 +63,7 @@ impl SystemMute {
 
     /// Makes the system mute follow the headset's after it changed from `was_muted` to `muted`.
     pub fn sync(&mut self, was_muted: Option<bool>, muted: Option<bool>) {
-        use hyper_headset::{debug_println, is_default_microphone_muted};
+        use hyper_headset::debug_println;
 
         let (Some(was_muted), Some(muted)) = (was_muted, muted) else {
             return;
@@ -72,7 +115,6 @@ impl SystemMute {
 /// `pactl` couldn't tell.
 #[cfg(target_os = "linux")]
 fn system_mute_follows(muted: bool) -> Option<bool> {
-    use hyper_headset::is_default_microphone_muted;
     use std::time::{Duration, Instant};
 
     let deadline = Instant::now() + MIC_MUTE_KEY_TIMEOUT;
@@ -92,7 +134,7 @@ fn system_mute_follows(muted: bool) -> Option<bool> {
 
 #[cfg(target_os = "linux")]
 fn set_system_mute(muted: bool) {
-    if let Err(e) = hyper_headset::set_default_microphone_mute(muted) {
+    if let Err(e) = set_default_microphone_mute(muted) {
         eprintln!("Failed to set the system mute: {e}");
     }
 }

@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use crate::{
     CHANNEL_BUFFER_SIZE, DELAY_BETWEEN_RECONNECT_ATTEMPS, debug_log_error, debug_log_error_ret,
-    devices::{DeviceError, DeviceEvent, DeviceProperties, Headset, connect_compatible_device},
+    headset::{
+        ConnectOptions, DeviceError, DeviceEvent, DeviceProperties, Headset,
+        connect_compatible_device,
+    },
 };
 use tokio::sync::{
     mpsc::{self, error::TryRecvError},
@@ -31,7 +34,7 @@ fn run_loop(
     mut recv_commands: mpsc::Receiver<AsyncCommands>,
     send_state: watch::Sender<Option<DeviceProperties>>,
     send_err: mpsc::Sender<DeviceError>,
-    no_socket: bool,
+    connect_options: &ConnectOptions,
     mut initial_device: Option<Headset>,
 ) {
     'reconnect: loop {
@@ -42,7 +45,7 @@ fn run_loop(
             } else {
                 let _ = send_state.send(None);
                 loop {
-                    match connect_compatible_device(no_socket) {
+                    match connect_compatible_device(connect_options) {
                         Ok(d) => {
                             break d;
                         }
@@ -105,10 +108,10 @@ fn handle_requests(
         let Some(ref mut device) = device else {
             match command {
                 AsyncCommands::Execute(_, sender) => {
-                    let _ = sender.send(Err(DeviceError::NoDeviceFound().to_string()));
+                    let _ = sender.send(Err(DeviceError::NoDeviceFound(String::new()).to_string()));
                 }
                 AsyncCommands::ActiveRefresh(sender) | AsyncCommands::PassiveRefresh(sender) => {
-                    let _ = sender.send(Err(DeviceError::NoDeviceFound()));
+                    let _ = sender.send(Err(DeviceError::NoDeviceFound(String::new())));
                 }
             }
             continue;
@@ -166,12 +169,12 @@ fn handle_requests(
 
 impl AsyncHeadset {
     /// create a new async headset this will spawn a separate thread managing the sync device
-    pub fn new(no_socket: bool) -> AsyncHeadset {
+    pub fn new(connect_options: ConnectOptions) -> AsyncHeadset {
         let (send_commands, recv_commands) = mpsc::channel(CHANNEL_BUFFER_SIZE);
         let (send_state, receive_state) = watch::channel(None);
         let (send_err, receive_err) = mpsc::channel(CHANNEL_BUFFER_SIZE);
         std::thread::spawn(move || {
-            run_loop(recv_commands, send_state, send_err, no_socket, None);
+            run_loop(recv_commands, send_state, send_err, &connect_options, None);
         });
         Self {
             send_commands,
@@ -180,12 +183,18 @@ impl AsyncHeadset {
         }
     }
 
-    pub fn from_sync_device(no_socket: bool, device: Headset) -> AsyncHeadset {
+    pub fn from_sync_device(connect_options: ConnectOptions, device: Headset) -> AsyncHeadset {
         let (send_commands, recv_commands) = mpsc::channel(CHANNEL_BUFFER_SIZE);
         let (send_state, receive_state) = watch::channel(None);
         let (send_err, receive_err) = mpsc::channel(CHANNEL_BUFFER_SIZE);
         std::thread::spawn(move || {
-            run_loop(recv_commands, send_state, send_err, no_socket, Some(device));
+            run_loop(
+                recv_commands,
+                send_state,
+                send_err,
+                &connect_options,
+                Some(device),
+            );
         });
         Self {
             send_commands,

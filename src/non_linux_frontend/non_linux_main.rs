@@ -3,12 +3,12 @@ pub async fn mmain() {
     use clap::ArgAction;
     use std::sync::mpsc;
 
-    use hyper_headset::VERBOSE;
-    use hyper_headset::devices::{DeviceEvent, DeviceProperties};
+    use hyper_headset::arguments::VERBOSE;
+    use hyper_headset::headset::{DeviceEvent, DeviceProperties};
     use hyper_headset::warn_eq_unavailable_once;
     use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
 
-    use crate::status_tray_not_linux::TrayApp;
+    use super::non_linux_status_tray::TrayApp;
 
     // The user event is the device state; `None` means no compatible device.
     let event_loop: EventLoop<Option<DeviceProperties>> =
@@ -24,7 +24,7 @@ pub async fn mmain() {
         use clap::{Arg, Command};
         use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
-        use hyper_headset::devices::connect_compatible_device;
+        use hyper_headset::headset::connect_compatible_device;
 
         let matches = Command::new(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))

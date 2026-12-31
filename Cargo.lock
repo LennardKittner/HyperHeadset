@@ -1886,7 +1886,6 @@ dependencies = [
 name = "hyper_headset"
 version = "1.10.2"
 dependencies = [
- "cfg-if 1.0.4",
  "clap",
  "crossterm",
  "dbus",

@@ -1,25 +1,33 @@
 use clap::Parser;
 use hyper_headset::{
-    CHANNEL_BUFFER_SIZE, GenericEvent, PropertyDescriptor, PropertyDescriptorWrapper, PropertyType,
-    arguments::{
-        ApplicationArguments, ApplicationEvent, ArgumentSet, VERBOSE, create_command_for_headset,
-    },
+    CHANNEL_BUFFER_SIZE, VERBOSE,
+    arguments::{ApplicationArguments, ArgumentSet, create_command_for_headset},
     debug_log_error, debug_log_error_ret,
-    devices::connect_compatible_device,
-    udev_rule::{act_as_askpass_handler, prompt_user_for_udev_rule},
+    headset::{ConnectOptions, connect_compatible_device, socket_client::get_socket_path},
+    udev_rule::run_udev_startup_checks,
 };
 use tokio::{select, time};
 
 use enigo::{Enigo, Settings};
-use hyper_headset::async_device::AsyncHeadset;
-use hyper_headset::audio_switcher::AudioSwitcher;
-use hyper_headset::devices::DeviceError;
+use hyper_headset::headset::DeviceError;
+use hyper_headset::headset::async_device::AsyncHeadset;
 use hyper_headset::socket_server::SocketHandler;
-use status_tray::{StatusTray, TrayHandler};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-use crate::{status_tray, system_mute::SystemMute};
+use crate::{
+    frontend::utils::warn_eq_unavailable_once,
+    linux_frontend::{
+        audio_switcher::AudioSwitcher,
+        settings::{ApplicationEvent, GenericEvent},
+    },
+};
+
+use super::{
+    settings::ApplicationSettings,
+    status_tray::{StatusTray, TrayHandler},
+    system_mute::SystemMute,
+};
 
 struct ApplicationState {
     was_muted: Option<bool>,
@@ -42,52 +50,15 @@ impl ApplicationState {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct ApplicationSettings {
-    pub system_mute: bool,
-    pub audio_switcher: bool,
-    pub monochrome_icons: bool,
-}
-
-impl ApplicationSettings {
-    pub fn get_properties(&self) -> Vec<PropertyDescriptorWrapper> {
-        vec![
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "sync_system_mute",
-                pretty_name: "Sync system mute",
-                data: Some(self.system_mute),
-                suffix: "",
-                property_type: PropertyType::ReadWrite,
-                create_event: &|enable| {
-                    GenericEvent::ApplicationEvent(ApplicationEvent::SyncSystemMute(enable))
-                },
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "monochrome_icons",
-                pretty_name: "Monochrome icons",
-                data: Some(self.monochrome_icons),
-                suffix: "",
-                property_type: PropertyType::ReadWrite,
-                create_event: &|enable| {
-                    GenericEvent::ApplicationEvent(ApplicationEvent::MonochromeIcons(enable))
-                },
-            }),
-            PropertyDescriptorWrapper::Bool(PropertyDescriptor {
-                name: "auto_switch_audio",
-                pretty_name: "Auto switch audio",
-                data: Some(self.audio_switcher),
-                suffix: "",
-                property_type: PropertyType::ReadWrite,
-                create_event: &|enable| {
-                    GenericEvent::ApplicationEvent(ApplicationEvent::AutoSwitchAudio(enable))
-                },
-            }),
-        ]
-    }
-}
-
 /// Applies a state update to the system mute, audio switcher, tray and socket subscribers.
 async fn sync_application_state(application_state: &mut ApplicationState) {
+    warn_eq_unavailable_once(
+        application_state
+            .device
+            .device_properties()
+            .map(|p| p.can_set_equalizer)
+            .unwrap_or(false),
+    );
     let status = if let Some(props) = application_state.device.device_properties() {
         if let Some(system_mute) = application_state.system_mute.as_mut() {
             system_mute.sync(application_state.was_muted, props.muted);
@@ -104,7 +75,7 @@ async fn sync_application_state(application_state: &mut ApplicationState) {
     } else {
         application_state.was_muted = None;
         application_state.tray_handler.clear_state().await;
-        Err(hyper_headset::devices::DeviceError::NoDeviceFound())
+        Err(DeviceError::NoDeviceFound(String::new()))
     };
     if let Some(ref mut socket_handler) = application_state.socket_handler {
         socket_handler.update_subscribers(&status).await;
@@ -144,38 +115,41 @@ async fn handle_tray_events(events: Vec<GenericEvent>, application_state: &mut A
             GenericEvent::ApplicationEvent(ApplicationEvent::AutoSwitchAudio(false)) => {
                 application_state.audio_switcher = None;
             }
-            GenericEvent::None => continue,
         }
     }
     sync_application_state(application_state).await;
 }
 
 pub async fn mmain() {
-    if let Ok(name) = std::env::current_exe()
-        && let Some(name) = name.to_str()
-        && let Ok(askpass) = std::env::var("SUDO_ASKPASS")
-        && name == askpass
-    {
-        act_as_askpass_handler();
-    }
-
-    let allow_socket = std::env::var("NO_SOCKET").is_err();
-
     // This is blocking, which is not good inside a tokio async function. However, it only happens
     // once on startup and only if the rules do not exist.
     // So making this async is not worth the effort.
-    prompt_user_for_udev_rule();
+    run_udev_startup_checks();
+
+    let mut connect_options = ConnectOptions {
+        use_socket: std::env::var("NO_SOCKET").is_err(),
+    };
 
     // prep help without any headset specific options
     let args = ApplicationArguments::parse();
 
     let _ = VERBOSE.set(args.verbose);
 
+    let device = match connect_compatible_device(&connect_options) {
+        Ok(device) => Some(device),
+        Err(DeviceError::NoDeviceFound(m)) => {
+            eprintln!("{m}");
+            None
+        }
+        Err(e) => {
+            eprintln!("{e:?}");
+            None
+        }
+    };
+
     // print help with headset specific options
     if args.help {
-        let properties = connect_compatible_device(allow_socket)
-            .map(|d| d.device_properties())
-            .ok();
+        let properties = device.map(|d| d.device_properties());
         let mut command = create_command_for_headset(ArgumentSet::Tray, &properties);
         let _ = command.print_long_help();
         return;
@@ -201,19 +175,25 @@ pub async fn mmain() {
 
     let refresh_interval = Duration::from_secs(args.refresh_interval);
 
-    let socket_handler = if allow_socket && !SocketHandler::socket_present() {
-        Some(match SocketHandler::new().await {
-            Ok(handler) => handler,
+    let socket_handler = if connect_options.use_socket && !SocketHandler::socket_present() {
+        println!("Starting socket at {}", get_socket_path());
+        match SocketHandler::new().await {
+            Ok(handler) => Some(handler),
             Err(err) => {
                 eprintln!("Failed to open socket with error: {err}");
                 return;
             }
-        })
+        }
     } else {
         None
     };
 
-    let device = AsyncHeadset::new(socket_handler.is_some() || !allow_socket);
+    connect_options.use_socket &= socket_handler.is_none();
+    let device = if let Some(device) = device {
+        AsyncHeadset::from_sync_device(connect_options, device)
+    } else {
+        AsyncHeadset::new(connect_options)
+    };
 
     let (tray_sender, mut tray_receiver) = mpsc::channel(CHANNEL_BUFFER_SIZE);
     let tray_handler = match TrayHandler::new(StatusTray::new(

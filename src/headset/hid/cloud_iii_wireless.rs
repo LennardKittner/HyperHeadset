@@ -1,6 +1,6 @@
 use crate::{
     debug_println,
-    devices::{ChargingStatus, Color, Device, DeviceEvent, DeviceState},
+    headset::{ChargingStatus, Color, Device, DeviceEvent, DeviceState},
 };
 use std::{time::Duration, vec};
 

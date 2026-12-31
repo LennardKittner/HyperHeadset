@@ -1,15 +1,25 @@
 use tokio::sync::mpsc::Sender;
 
 use hyper_headset::{
-    GenericEvent, PropertyDescriptorWrapper, PropertyType,
-    devices::{DeviceProperties, format_int_value},
+    PropertyDescriptorWrapper, PropertyType, format_int_value, headset::DeviceProperties,
 };
 use ksni::{
     Handle, MenuItem, ToolTip, Tray, TrayMethods,
     menu::{StandardItem, SubMenu},
 };
 
-use crate::{linux_main::ApplicationSettings, tray_battery_icon_state::TrayBatteryIconState};
+use crate::{
+    frontend::{
+        tray_battery_icon_state::TrayBatteryIconState,
+        utils::{copy_to_clipboard, open_url},
+    },
+    linux_frontend::settings::GenericEvent,
+};
+
+#[cfg(feature = "eq-support")]
+use crate::frontend::utils::launch_eq_editor;
+
+use super::settings::ApplicationSettings;
 
 /// Escape underscores for ksni labels (single `_` is an accelerator prefix).
 #[cfg(feature = "eq-support")]
@@ -111,19 +121,18 @@ impl StatusTray {
         }
     }
 
-    fn click_handler(event: GenericEvent, update_sender: &Sender<GenericEvent>) {
-        if !event.is_none() {
-            let update_sender = update_sender.clone();
-            tokio::spawn(async move {
-                let _ = update_sender.send(event).await;
-            });
-        }
+    fn click_handler<E: Into<GenericEvent>>(event: E, update_sender: &Sender<GenericEvent>) {
+        let event = event.into();
+        let update_sender = update_sender.clone();
+        tokio::spawn(async move {
+            let _ = update_sender.send(event).await;
+        });
     }
 
-    fn create_menu_from_properties(
+    fn create_menu_from_properties<E: 'static + Into<GenericEvent>>(
         &self,
         menu_items: &mut Vec<MenuItem<StatusTray>>,
-        properties: Vec<PropertyDescriptorWrapper>,
+        properties: Vec<PropertyDescriptorWrapper<E>>,
     ) {
         for property in properties {
             match property {
@@ -131,7 +140,6 @@ impl StatusTray {
                     let Some(current_value) = property.data else {
                         continue;
                     };
-                    let create_event = property.create_event;
                     menu_items.push(
                         StandardItem {
                             label: format!(
@@ -140,9 +148,7 @@ impl StatusTray {
                                 format_int_value(current_value, property.suffix)
                             ),
                             enabled: false,
-                            activate: Box::new(move |_| {
-                                let _ = (create_event)(!current_value);
-                            }),
+                            activate: Box::new(move |_| {}),
                             ..Default::default()
                         }
                         .into(),
@@ -153,7 +159,6 @@ impl StatusTray {
                     if property.data.is_none() && !writable {
                         continue;
                     }
-                    let create_event = property.create_event;
                     let sub_menu = options
                         .iter()
                         .map(|val| {
@@ -162,7 +167,9 @@ impl StatusTray {
                                 label: format_int_value(*val, property.suffix),
                                 enabled: writable,
                                 activate: Box::new(move |_| {
-                                    Self::click_handler((create_event)(*val), &update_sender);
+                                    if let Some(create) = property.create_event {
+                                        Self::click_handler((create)(*val), &update_sender);
+                                    }
                                 }),
                                 ..Default::default()
                             }
@@ -189,7 +196,6 @@ impl StatusTray {
                         continue;
                     }
                     let current_value = property.data.unwrap_or(false);
-                    let create_event = property.create_event;
                     let update_sender = self.update_sender.clone();
                     menu_items.push(
                         StandardItem {
@@ -199,7 +205,9 @@ impl StatusTray {
                             ),
                             enabled: writable,
                             activate: Box::new(move |_| {
-                                Self::click_handler((create_event)(!current_value), &update_sender);
+                                if let Some(create) = property.create_event {
+                                    Self::click_handler((create)(!current_value), &update_sender);
+                                }
                             }),
                             ..Default::default()
                         }
@@ -210,7 +218,6 @@ impl StatusTray {
                     let Some(current_value) = property.data else {
                         continue;
                     };
-                    let create_event = property.create_event;
                     menu_items.push(
                         StandardItem {
                             label: format!(
@@ -218,9 +225,7 @@ impl StatusTray {
                                 property.pretty_name, current_value, property.suffix
                             ),
                             enabled: false,
-                            activate: Box::new(move |_| {
-                                let _ = (create_event)(String::new());
-                            }),
+                            activate: Box::new(move |_| {}),
                             ..Default::default()
                         }
                         .into(),
@@ -305,7 +310,7 @@ impl StatusTray {
                             label: escape_label("Edit with: hyper_headset_cli --eq"),
                             enabled: true,
                             activate: Box::new(|_| {
-                                hyper_headset::launch_eq_editor();
+                                launch_eq_editor();
                             }),
                             ..Default::default()
                         }
@@ -404,7 +409,7 @@ impl Tray for StatusTray {
                     label: format!("{} (Copy)", version_str),
                     enabled: true,
                     activate: Box::new(move |_| {
-                        let _ = hyper_headset::copy_to_clipboard(&version_str_clone);
+                        let _ = copy_to_clipboard(&version_str_clone);
                     }),
                     ..Default::default()
                 }
@@ -413,7 +418,7 @@ impl Tray for StatusTray {
                     label: "GitHub (Open URL)".into(),
                     enabled: true,
                     activate: Box::new(|_| {
-                        hyper_headset::open_url("https://github.com/LennardKittner/HyperHeadset");
+                        open_url("https://github.com/LennardKittner/HyperHeadset");
                     }),
                     ..Default::default()
                 }

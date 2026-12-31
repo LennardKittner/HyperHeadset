@@ -3,7 +3,10 @@ use std::{
     sync::{Arc, Mutex, mpsc::Sender},
 };
 
-use hyper_headset::devices::{DeviceEvent, DeviceProperties, PropertyType, format_int_value};
+use hyper_headset::{
+    PropertyDescriptorWrapper, PropertyType, format_int_value,
+    headset::{DeviceEvent, DeviceProperties},
+};
 #[cfg(target_os = "windows")]
 use image::{Rgba, RgbaImage};
 #[cfg(target_os = "windows")]
@@ -20,7 +23,7 @@ use winreg::{
 };
 
 #[cfg(target_os = "windows")]
-use crate::tray_battery_icon_state::{TrayBatteryIconState, WindowsIconKey};
+use super::tray_battery_icon_state::{TrayBatteryIconState, WindowsIconKey};
 
 const NO_COMPATIBLE_DEVICE: &str = "No compatible device found. Is the dongle plugged in?";
 const HEADSET_NOT_CONNECTED: &str = "Headset is not connected";
@@ -37,7 +40,7 @@ const WINDOWS_ICON_SIZE: u32 = 16;
 #[cfg(target_os = "windows")]
 fn create_default_tray_icon() -> tray_icon::Icon {
     // embed a headset .ico/.png at compile time — no file needed at runtime
-    let bytes = include_bytes!("../assets/headphone.png");
+    let bytes = include_bytes!("../../assets/headphone.png");
     let img = image::load_from_memory(bytes).unwrap().into_rgba8();
     let (w, h) = img.dimensions();
     tray_icon::Icon::from_rgba(img.into_raw(), w, h).unwrap()
@@ -468,7 +471,7 @@ impl TrayApp {
 
         for property in device_properties.get_properties() {
             match property {
-                hyper_headset::devices::PropertyDescriptorWrapper::Int(property, []) => {
+                PropertyDescriptorWrapper::Int(property, []) => {
                     let Some(current_value) = property.data else {
                         continue;
                     };
@@ -483,7 +486,7 @@ impl TrayApp {
                     );
                     let _ = menu.append(&menu_item);
                 }
-                hyper_headset::devices::PropertyDescriptorWrapper::Int(property, items) => {
+                PropertyDescriptorWrapper::Int(property, items) => {
                     let writable = property.property_type == PropertyType::ReadWrite;
                     if property.data.is_none() && !writable {
                         continue;
@@ -520,7 +523,7 @@ impl TrayApp {
 
                     menu.append(&submenu).unwrap();
                 }
-                hyper_headset::devices::PropertyDescriptorWrapper::Bool(property) => {
+                PropertyDescriptorWrapper::Bool(property) => {
                     let writable = property.property_type == PropertyType::ReadWrite;
                     if property.data.is_none() && !writable {
                         continue;
@@ -547,7 +550,7 @@ impl TrayApp {
                         }),
                     );
                 }
-                hyper_headset::devices::PropertyDescriptorWrapper::String(property) => {
+                PropertyDescriptorWrapper::String(property) => {
                     let Some(current_value) = property.data else {
                         continue;
                     };
@@ -562,7 +565,7 @@ impl TrayApp {
                     let _ = menu.append(&menu_item);
                 }
                 #[cfg(feature = "eq-support")]
-                hyper_headset::devices::PropertyDescriptorWrapper::SelectEQ {
+                PropertyDescriptorWrapper::SelectEQ {
                     descriptor,
                     options,
                     active_preset,

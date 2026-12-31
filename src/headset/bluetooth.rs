@@ -5,8 +5,8 @@ use dbus::Path;
 use dbus::arg::{PropMap, RefArg};
 use dbus::blocking::Connection;
 
-use crate::airoha_race::RaceClient;
-use crate::devices::{DeviceError, DeviceProperties};
+use super::airoha_race::RaceClient;
+use super::{DeviceError, DeviceProperties};
 
 const HYPERX_NAME_HINT: &str = "HyperX";
 const DBUS_TIMEOUT: Duration = Duration::from_millis(2000);
@@ -36,7 +36,7 @@ const BATTERY_ROLE: u8 = 0x00;
 /// auto-power-off are all read over the Airoha vendor BLE service (RACE) on a
 /// single long-lived session. Settings are not writable because RACE writes
 /// don't persist on this firmware, so
-/// [`Headset::try_apply`](crate::devices::Headset::try_apply) rejects changes on
+/// [`Headset::try_apply`](crate::headset::Headset::try_apply) rejects changes on
 /// the Bluetooth backend.
 pub struct BluetoothHeadset {
     path: Path<'static>,
@@ -106,13 +106,13 @@ impl BluetoothHeadset {
                 }
                 _ => {
                     self.connected = false;
-                    return Err(DeviceError::NoDeviceFound());
+                    return Err(DeviceError::NoDeviceFound(String::new()));
                 }
             }
         }
         let Some(client) = self.race.as_ref() else {
             self.connected = false;
-            return Err(DeviceError::NoDeviceFound());
+            return Err(DeviceError::NoDeviceFound(String::new()));
         };
         match read_race_battery(client) {
             Some(level) => {
@@ -128,7 +128,7 @@ impl BluetoothHeadset {
             None => {
                 self.race = None;
                 self.connected = false;
-                Err(DeviceError::NoDeviceFound())
+                Err(DeviceError::NoDeviceFound(String::new()))
             }
         }
     }
