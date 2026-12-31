@@ -5,8 +5,8 @@ use crate::{
 use std::time::Duration;
 
 const HP: u16 = 0x03F0;
-pub const VENDOR_IDS: [u16; 1] = [HP];
-pub const PRODUCT_IDS: [u16; 2] = [0x06BE, 0x02CC];
+pub(super) const VENDOR_IDS: [u16; 1] = [HP];
+pub(super) const PRODUCT_IDS: [u16; 2] = [0x06BE, 0x02CC];
 
 const MIC_HEADER: u8 = 0x05;
 
@@ -111,12 +111,12 @@ fn parse_notification(response: &[u8]) -> Option<Vec<DeviceEvent>> {
     }
 }
 
-pub struct CloudIIISWireless {
+pub(super) struct CloudIIISWireless {
     state: DeviceState,
 }
 
 impl CloudIIISWireless {
-    pub fn new_from_state(state: DeviceState) -> Self {
+    pub(super) fn new_from_state(state: DeviceState) -> Self {
         CloudIIISWireless { state }
     }
 }

@@ -33,7 +33,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_millis(800);
 const HELLO_DRAIN: Duration = Duration::from_millis(600);
 
 /// Build a `0x05 0x5A …` RACE request packet.
-pub fn build_packet(opcode: u16, payload: &[u8]) -> Vec<u8> {
+fn build_packet(opcode: u16, payload: &[u8]) -> Vec<u8> {
     let length = 2u16 + payload.len() as u16;
     let mut packet = Vec::with_capacity(6 + payload.len());
     packet.push(HEAD_NORMAL);
@@ -61,7 +61,7 @@ fn parse_packet(bytes: &[u8]) -> Option<(u8, u16, Vec<u8>)> {
     Some((msg_type, opcode, bytes[6..end].to_vec()))
 }
 
-pub struct RaceClient {
+pub(super) struct RaceClient {
     conn: Connection,
     tx_path: Path<'static>,
     rx_path: Path<'static>,
@@ -71,7 +71,7 @@ pub struct RaceClient {
 impl RaceClient {
     /// Open a session: locate TX/RX chars under the BlueZ device path,
     /// subscribe to RX notifications, drain the spontaneous hello indication.
-    pub fn open(device_path: &str) -> Result<Self, dbus::Error> {
+    pub(super) fn open(device_path: &str) -> Result<Self, dbus::Error> {
         let conn = Connection::new_system()?;
         let (tx_path, rx_path) = find_char_paths(&conn, device_path)?;
 
@@ -110,7 +110,7 @@ impl RaceClient {
     /// Send a RACE request, wait for the matching `0x5B` response (echoed
     /// opcode). Use this for commands whose data is in the response itself
     /// (e.g. MMI common-config reads).
-    pub fn request(&self, opcode: u16, payload: &[u8]) -> Result<Vec<u8>, dbus::Error> {
+    pub(super) fn request(&self, opcode: u16, payload: &[u8]) -> Result<Vec<u8>, dbus::Error> {
         self.send_and_wait(opcode, payload, TYPE_RESPONSE)
     }
 
@@ -119,7 +119,11 @@ impl RaceClient {
     /// deliver the payload in a follow-up indication (e.g. `0x0CD6` battery).
     /// An error status in the `0x5B` ack (no indication follows) surfaces here
     /// as a timeout.
-    pub fn request_indication(&self, opcode: u16, payload: &[u8]) -> Result<Vec<u8>, dbus::Error> {
+    pub(super) fn request_indication(
+        &self,
+        opcode: u16,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, dbus::Error> {
         self.send_and_wait(opcode, payload, TYPE_INDICATION)
     }
 

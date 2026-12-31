@@ -5,9 +5,9 @@ use crate::{
 use std::time::Duration;
 
 const HP: u16 = 0x03F0;
-pub const VENDOR_IDS: [u16; 1] = [HP];
+pub(super) const VENDOR_IDS: [u16; 1] = [HP];
 // Possible Cloud II Wireless product IDs
-pub const PRODUCT_IDS: [u16; 4] = [0x1718, 0x018B, 0x0D93, 0x0696];
+pub(super) const PRODUCT_IDS: [u16; 4] = [0x1718, 0x018B, 0x0D93, 0x0696];
 
 const BASE_PACKET: [u8; 20] = {
     let mut packet = [0; 20];
@@ -42,12 +42,12 @@ const GET_VOICE_PROMPT_CMD_ID: u8 = 9;
 const SET_VOICE_PROMPT_CMD_ID: u8 = 19;
 const GET_WIRELESS_STATUS_CMD_ID: u8 = 1;
 
-pub struct CloudIIWirelessDTS {
+pub(super) struct CloudIIWirelessDTS {
     state: DeviceState,
 }
 
 impl CloudIIWirelessDTS {
-    pub fn new_from_state(state: DeviceState) -> Self {
+    pub(super) fn new_from_state(state: DeviceState) -> Self {
         let mut state = state;
         state.device_properties.connected = Some(true);
         CloudIIWirelessDTS { state }

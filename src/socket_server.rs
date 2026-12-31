@@ -125,7 +125,7 @@ impl SocketHandler {
     }
 
     /// register a new subscriber
-    pub fn subscribe(&mut self, client_id: u64) {
+    fn subscribe(&mut self, client_id: u64) {
         let Some(sender) = self.clients.get(&client_id) else {
             return;
         };

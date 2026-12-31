@@ -5,9 +5,9 @@ use crate::{
 use std::time::Duration;
 
 const HYPERX: u16 = 0x0951;
-pub const VENDOR_IDS: [u16; 1] = [HYPERX];
+pub(super) const VENDOR_IDS: [u16; 1] = [HYPERX];
 // Possible Cloud II Wireless product IDs (and Cloud Flight S)
-pub const PRODUCT_IDS: [u16; 4] = [0x1718, 0x0b92, 0x16EA, 0x16EB];
+pub(super) const PRODUCT_IDS: [u16; 4] = [0x1718, 0x0b92, 0x16EA, 0x16EB];
 
 const BASE_PACKET: [u8; 62] = {
     let mut tmp = [0u8; 62];
@@ -41,12 +41,12 @@ const FIRMWARE_VERSION_RESPONSE_ID: u8 = 17;
 const CONNECTION_STATUS_RESPONSE_ID: u8 = 1;
 const SET_SIDE_TONE_ON_CMD_ID: u8 = 25;
 
-pub struct CloudIIWireless {
+pub(super) struct CloudIIWireless {
     state: DeviceState,
 }
 
 impl CloudIIWireless {
-    pub fn new_from_state(state: DeviceState) -> Self {
+    pub(super) fn new_from_state(state: DeviceState) -> Self {
         let mut tmp_state = state;
         tmp_state.device_properties.connected = Some(true);
         CloudIIWireless { state: tmp_state }

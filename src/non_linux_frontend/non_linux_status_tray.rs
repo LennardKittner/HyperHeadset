@@ -185,9 +185,9 @@ fn render_windows_battery_icon_rgba(key: WindowsIconKey) -> Vec<u8> {
 
 type CallbackMap = Arc<Mutex<HashMap<MenuId, Box<dyn Fn() + Send + Sync>>>>;
 
-pub struct TrayApp {
-    pub tray_icon: Option<TrayIcon>,
-    pub sender: Sender<DeviceEvent>,
+pub(crate) struct TrayApp {
+    pub(crate) tray_icon: Option<TrayIcon>,
+    pub(crate) sender: Sender<DeviceEvent>,
     #[cfg_attr(not(feature = "eq-support"), allow(dead_code))]
     /// Sends new device state to the tray; `None` means no compatible device.
     event_proxy: Arc<Mutex<EventLoopProxy<Option<DeviceProperties>>>>,
@@ -266,7 +266,7 @@ impl ApplicationHandler<Option<DeviceProperties>> for TrayApp {
 }
 
 impl TrayApp {
-    pub fn new(
+    pub(crate) fn new(
         sender: Sender<DeviceEvent>,
         event_proxy: EventLoopProxy<Option<DeviceProperties>>,
     ) -> Self {

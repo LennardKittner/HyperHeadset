@@ -5,8 +5,8 @@ use crate::{
 use std::{time::Duration, vec};
 
 const HP: u16 = 0x03F0;
-pub const VENDOR_IDS: [u16; 1] = [HP];
-pub const PRODUCT_IDS: [u16; 2] = [0x05B7, 0x0c9d]; // Possible Cloud III Wireless product IDs
+pub(super) const VENDOR_IDS: [u16; 1] = [HP];
+pub(super) const PRODUCT_IDS: [u16; 2] = [0x05B7, 0x0c9d]; // Possible Cloud III Wireless product IDs
 
 const BASE_PACKET: [u8; 62] = {
     let mut packet = [0; 62];
@@ -38,12 +38,12 @@ const SET_SIDE_TONE_VOLUME_CMD_ID: u8 = 5;
 const GET_WIRELESS_STATUS_CMD_ID: u8 = 130;
 const WIRELESS_STATUS_RESPONSE_ID: u8 = 11;
 
-pub struct CloudIIIWireless {
+pub(super) struct CloudIIIWireless {
     state: DeviceState,
 }
 
 impl CloudIIIWireless {
-    pub fn new_from_state(state: DeviceState) -> Self {
+    pub(super) fn new_from_state(state: DeviceState) -> Self {
         CloudIIIWireless { state }
     }
 }

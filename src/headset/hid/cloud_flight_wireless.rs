@@ -6,8 +6,8 @@ use std::time::Duration;
 
 const HP: u16 = 0x03F0;
 const HYPERX: u16 = 0x0951;
-pub const VENDOR_IDS: [u16; 2] = [HP, HYPERX];
-pub const PRODUCT_IDS: [u16; 4] = [0x0e90, 0x1749, 0x16c4, 0x1723];
+pub(super) const VENDOR_IDS: [u16; 2] = [HP, HYPERX];
+pub(super) const PRODUCT_IDS: [u16; 4] = [0x0e90, 0x1749, 0x16c4, 0x1723];
 
 const BASE_PACKET: [u8; 64] = {
     let mut packet = [0; 64];
@@ -20,12 +20,12 @@ const RESPONSE_POWER: u8 = 0x64;
 const RESPONSE_MUTE: u8 = 0x65;
 const GET_BATTERY_CMD_ID: u8 = 5;
 
-pub struct CloudFlightWireless {
+pub(super) struct CloudFlightWireless {
     state: DeviceState,
 }
 
 impl CloudFlightWireless {
-    pub fn new_from_state(state: DeviceState) -> Self {
+    pub(super) fn new_from_state(state: DeviceState) -> Self {
         let mut state = state;
         state.device_properties.connected = Some(true);
         CloudFlightWireless { state }

@@ -5,9 +5,9 @@ use crate::{
 use std::time::Duration;
 
 const HP: u16 = 0x03F0;
-pub const VENDOR_IDS: [u16; 1] = [HP];
+pub(super) const VENDOR_IDS: [u16; 1] = [HP];
 // Possible Cloud Alpha Wireless product IDs
-pub const PRODUCT_IDS: [u16; 3] = [0x1743, 0x1765, 0x098D];
+pub(super) const PRODUCT_IDS: [u16; 3] = [0x1743, 0x1765, 0x098D];
 
 const BASE_PACKET: [u8; 64] = {
     let mut packet = [0; 64];
@@ -40,12 +40,12 @@ const SET_VOICE_PROMPT_CMD_ID: u8 = 19;
 const GET_WIRELESS_STATUS_CMD_ID: u8 = 3;
 const GET_WIRELESS_STATUS_RESPONSE_CODE: u8 = 36;
 
-pub struct CloudAlphaWireless {
+pub(super) struct CloudAlphaWireless {
     state: DeviceState,
 }
 
 impl CloudAlphaWireless {
-    pub fn new_from_state(state: DeviceState) -> Self {
+    pub(super) fn new_from_state(state: DeviceState) -> Self {
         CloudAlphaWireless { state }
     }
 }

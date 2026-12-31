@@ -28,7 +28,7 @@ fn escape_label(s: &str) -> String {
 }
 
 /// wrapper around the ksni tray handle
-pub struct TrayHandler {
+pub(super) struct TrayHandler {
     handle: Handle<StatusTray>,
 }
 
@@ -39,13 +39,13 @@ const HEADSET_NOT_CONNECTED: &str = "Headset is not connected";
 
 impl TrayHandler {
     /// spawn the tray entry
-    pub async fn new(tray: StatusTray) -> Result<Self, ksni::Error> {
+    pub(super) async fn new(tray: StatusTray) -> Result<Self, ksni::Error> {
         let handle = tray.spawn().await?;
         Ok(TrayHandler { handle })
     }
 
     /// update the tray entry with new device properties
-    pub async fn update(
+    pub(super) async fn update(
         &self,
         properties: &DeviceProperties,
         application_settings: &ApplicationSettings,
@@ -69,7 +69,7 @@ impl TrayHandler {
     }
 
     /// clear the tray state
-    pub async fn clear_state(&self) {
+    pub(super) async fn clear_state(&self) {
         self.handle
             .update(|tray| {
                 #[cfg(feature = "eq-support")]
@@ -83,7 +83,7 @@ impl TrayHandler {
 }
 
 /// contains state information required by the tray entry
-pub struct StatusTray {
+pub(super) struct StatusTray {
     theme_name: Option<String>,
     device_properties: Option<DeviceProperties>,
     update_sender: Sender<GenericEvent>,
@@ -97,7 +97,7 @@ pub struct StatusTray {
 
 impl StatusTray {
     /// initialize the tray with a sender via which the tray can send commands
-    pub fn new(
+    pub(super) fn new(
         update_sender: Sender<GenericEvent>,
         application_settings: ApplicationSettings,
     ) -> Self {

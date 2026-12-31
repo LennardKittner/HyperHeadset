@@ -1,15 +1,22 @@
-#[cfg(not(target_os = "linux"))]
-pub async fn mmain() {
-    use clap::ArgAction;
-    use std::sync::mpsc;
+use clap::ArgAction;
+use std::sync::mpsc;
 
-    use hyper_headset::arguments::VERBOSE;
-    use hyper_headset::headset::{DeviceEvent, DeviceProperties};
-    use hyper_headset::warn_eq_unavailable_once;
-    use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
+use hyper_headset::DELAY_BETWEEN_RECONNECT_ATTEMPS;
+use hyper_headset::arguments::VERBOSE;
+use hyper_headset::headset::{DeviceEvent, DeviceProperties};
+use hyper_headset::warn_eq_unavailable_once;
+use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
 
-    use super::non_linux_status_tray::TrayApp;
+use super::non_linux_status_tray::TrayApp;
 
+use std::time::Duration;
+
+use clap::{Arg, Command};
+use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+
+use hyper_headset::headset::connect_compatible_device;
+
+pub(crate) async fn mmain() {
     // The user event is the device state; `None` means no compatible device.
     let event_loop: EventLoop<Option<DeviceProperties>> =
         EventLoop::with_user_event().build().unwrap();
@@ -19,13 +26,6 @@ pub async fn mmain() {
     let (tx, rx) = mpsc::channel::<DeviceEvent>();
 
     std::thread::spawn(move || {
-        use std::time::Duration;
-
-        use clap::{Arg, Command};
-        use enigo::{Direction, Enigo, Key, Keyboard, Settings};
-
-        use hyper_headset::headset::connect_compatible_device;
-
         let matches = Command::new(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
         .disable_version_flag(false)
@@ -81,8 +81,6 @@ pub async fn mmain() {
         loop {
             // (Re-)connect to device
             let mut device = loop {
-                use hyper_headset::DELAY_BETWEEN_RECONNECT_ATTEMPS;
-
                 match connect_compatible_device() {
                     Ok(d) => break d,
                     Err(e) => {

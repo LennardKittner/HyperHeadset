@@ -198,16 +198,16 @@ fn read_race_battery(client: &RaceClient) -> Option<u8> {
 
 /// Cached snapshot of the Airoha vendor-BLE config we read over RACE.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct AirohaSnapshot {
-    pub voice_prompt_on: Option<bool>,
-    pub auto_power_off_enabled: Option<bool>,
-    pub auto_power_off_minutes: Option<u16>,
+struct AirohaSnapshot {
+    voice_prompt_on: Option<bool>,
+    auto_power_off_enabled: Option<bool>,
+    auto_power_off_minutes: Option<u16>,
 }
 
 impl AirohaSnapshot {
     /// `true` when none of the individual reads succeeded — treat as a
     /// retryable failure rather than a valid cache.
-    pub fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.voice_prompt_on.is_none()
             && self.auto_power_off_enabled.is_none()
             && self.auto_power_off_minutes.is_none()

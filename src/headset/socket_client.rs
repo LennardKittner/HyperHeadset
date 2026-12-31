@@ -7,7 +7,7 @@ use crate::debug_log_error;
 use crate::headset::{DeviceError, DeviceEvent, DeviceProperties};
 
 /// name of the socket it will be crated at XDG_RUNTIME_DIR/run
-pub const SOCKET_NAME: &str = "/hyper_headset.sock";
+const SOCKET_NAME: &str = "/hyper_headset.sock";
 
 /// returns the socket path
 pub fn get_socket_path() -> String {

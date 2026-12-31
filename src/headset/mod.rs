@@ -3,8 +3,8 @@ mod airoha_race;
 pub mod async_device;
 #[cfg(target_os = "linux")]
 pub mod bluetooth;
-pub mod device_properties;
-pub mod hid;
+mod device_properties;
+mod hid;
 #[cfg(target_os = "linux")]
 pub mod socket_client;
 

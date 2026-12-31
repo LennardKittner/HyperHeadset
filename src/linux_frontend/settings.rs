@@ -3,13 +3,13 @@ use hyper_headset::{
 };
 
 #[derive(Debug)]
-pub enum GenericEvent {
+pub(super) enum GenericEvent {
     DeviceEvent(DeviceEvent),
     ApplicationEvent(ApplicationEvent),
 }
 
 #[derive(Debug)]
-pub enum ApplicationEvent {
+pub(super) enum ApplicationEvent {
     SyncSystemMute(bool),
     MonochromeIcons(bool),
     AutoSwitchAudio(bool),
@@ -28,14 +28,14 @@ impl From<DeviceEvent> for GenericEvent {
 }
 
 #[derive(Debug, Clone)]
-pub struct ApplicationSettings {
-    pub system_mute: bool,
-    pub audio_switcher: bool,
-    pub monochrome_icons: bool,
+pub(super) struct ApplicationSettings {
+    pub(super) system_mute: bool,
+    pub(super) audio_switcher: bool,
+    pub(super) monochrome_icons: bool,
 }
 
 impl ApplicationSettings {
-    pub fn get_properties(&self) -> Vec<PropertyDescriptorWrapper<ApplicationEvent>> {
+    pub(super) fn get_properties(&self) -> Vec<PropertyDescriptorWrapper<ApplicationEvent>> {
         vec![
             PropertyDescriptorWrapper::Bool(PropertyDescriptor {
                 name: "sync_system_mute",

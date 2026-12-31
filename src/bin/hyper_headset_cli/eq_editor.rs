@@ -44,7 +44,7 @@ enum ConfirmQuitOption {
 }
 
 /// Result from the EQ editor.
-pub enum EditorResult {
+pub(crate) enum EditorResult {
     /// User saved: (preset_name, bands). Save preset file + set selected profile.
     Saved {
         name: String,
@@ -54,7 +54,7 @@ pub enum EditorResult {
     Cancelled { name: String },
 }
 
-pub struct EqEditor {
+pub(crate) struct EqEditor {
     bands: [f32; NUM_BANDS],
     original_bands: [f32; NUM_BANDS],
     original_preset: String,
@@ -75,7 +75,7 @@ pub struct EqEditor {
 }
 
 impl EqEditor {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let presets = all_presets();
         let profile = load_selected_profile();
         let selected_name = profile.active_preset;
@@ -166,7 +166,7 @@ impl EqEditor {
         }
     }
 
-    pub fn run(mut self, mut device: Option<&mut dyn Device>) -> io::Result<EditorResult> {
+    pub(crate) fn run(mut self, mut device: Option<&mut dyn Device>) -> io::Result<EditorResult> {
         enable_raw_mode()?;
         let mut stdout = io::stdout();
         execute!(stdout, EnterAlternateScreen)?;

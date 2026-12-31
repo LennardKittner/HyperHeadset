@@ -3,7 +3,7 @@ use dialog::Choice;
 
 /// warns the user in case their headset supports equalizers but the feature is disabled.
 /// This warning is only issued once per program launch
-pub fn warn_eq_unavailable_once(can_set_equalizer: bool) {
+pub(crate) fn warn_eq_unavailable_once(can_set_equalizer: bool) {
     #[cfg(not(feature = "eq-support"))]
     if can_set_equalizer {
         static EQ_WARNING: std::sync::Once = std::sync::Once::new();
@@ -16,7 +16,7 @@ pub fn warn_eq_unavailable_once(can_set_equalizer: bool) {
 }
 
 #[cfg(feature = "eq-editor")]
-pub fn launch_eq_editor() {
+pub(crate) fn launch_eq_editor() {
     let mut exe_path = match std::env::current_exe() {
         Ok(path) => path,
         Err(_) => return,
@@ -94,7 +94,7 @@ pub fn launch_eq_editor() {
 }
 
 /// open a web URL
-pub fn open_url(url: &str) {
+pub(crate) fn open_url(url: &str) {
     #[cfg(target_os = "linux")]
     {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
@@ -112,7 +112,7 @@ pub fn open_url(url: &str) {
 }
 
 /// put text in the clipboard
-pub fn copy_to_clipboard(text: &str) -> bool {
+pub(crate) fn copy_to_clipboard(text: &str) -> bool {
     #[cfg(target_os = "linux")]
     {
         // Try wl-copy first (Wayland)

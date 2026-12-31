@@ -23,7 +23,7 @@ pub struct SelectedProfile {
 
 // === Path helpers ===
 
-pub fn config_dir() -> PathBuf {
+fn config_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("hyper_headset")
@@ -69,7 +69,7 @@ const BUILTIN_PRESETS: &[(&str, [f32; NUM_BANDS])] = &[
     ),
 ];
 
-pub fn builtin_presets() -> Vec<EqPreset> {
+fn builtin_presets() -> Vec<EqPreset> {
     BUILTIN_PRESETS
         .iter()
         .map(|(name, bands)| EqPreset {
@@ -203,7 +203,7 @@ pub fn save_selected_profile(profile: &SelectedProfile) -> std::io::Result<()> {
 /// `eq_presets/` and the `selected_profile.json` file). Hides `notify`'s
 /// "must be kept alive" requirement inside the type — caller just keeps the
 /// `ConfigWatcher` alive and polls via `take_pending`.
-pub struct ConfigWatcher {
+pub(super) struct ConfigWatcher {
     _watcher: notify::RecommendedWatcher,
     rx: mpsc::Receiver<()>,
 }
@@ -212,7 +212,7 @@ impl ConfigWatcher {
     /// Install a recursive watcher on the config dir. Events are filtered to
     /// those touching `eq_presets/*` or `selected_profile.json`; everything
     /// else is dropped before reaching the receiver.
-    pub fn new() -> notify::Result<Self> {
+    pub(super) fn new() -> notify::Result<Self> {
         use notify::{Event, EventKind, RecursiveMode, Watcher};
 
         let (tx, rx) = mpsc::channel();
@@ -249,7 +249,7 @@ impl ConfigWatcher {
     }
 
     /// Drain pending change signals; return true if anything was queued.
-    pub fn take_pending(&self) -> bool {
+    pub(super) fn take_pending(&self) -> bool {
         let mut any = false;
         while self.rx.try_recv().is_ok() {
             any = true;

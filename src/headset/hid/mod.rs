@@ -1,10 +1,10 @@
-pub mod cloud_alpha_wireless;
-pub mod cloud_flight_wireless;
-pub mod cloud_ii_core_wireless;
-pub mod cloud_ii_wireless;
-pub mod cloud_ii_wireless_dts;
-pub mod cloud_iii_s_wireless;
-pub mod cloud_iii_wireless;
+mod cloud_alpha_wireless;
+mod cloud_flight_wireless;
+mod cloud_ii_core_wireless;
+mod cloud_ii_wireless;
+mod cloud_ii_wireless_dts;
+mod cloud_iii_s_wireless;
+mod cloud_iii_wireless;
 
 use self::{
     cloud_alpha_wireless::CloudAlphaWireless, cloud_flight_wireless::CloudFlightWireless,
@@ -23,7 +23,6 @@ use std::{collections::HashSet, fmt::Debug, time::Duration};
 const PASSIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(100);
 #[cfg(target_os = "windows")]
 const ACTIVE_REFRESH_TIME_OUT: Duration = Duration::from_millis(200);
-//pub const RESPONSE_DELAY: Duration = Duration::from_millis(50);
 const LATE_REPLY_TIME_OUT: Duration = Duration::from_millis(200);
 // Upper bound so a device that never stops sending can't stall an active refresh.
 const MAX_LATE_READS: usize = 8;
@@ -176,21 +175,21 @@ pub(super) fn connect_hid_device() -> Result<Box<dyn Device + Send>, DeviceError
 
 #[derive(Debug)]
 pub struct DeviceState {
-    pub hid_device: HidDevice,
+    hid_device: HidDevice,
     pub device_properties: DeviceProperties,
     /// Set once any active-refresh query beyond connected-status has received a response
     /// since connecting. Whether those queries get answered varies by environment (dongle,
     /// host USB/power state, individual unit — not just device model), so this is measured
     /// per-connection rather than assumed from the device type. See
     /// `Device::skip_refresh_after_eq_write`.
-    pub non_connected_query_ever_answered: bool,
+    non_connected_query_ever_answered: bool,
     /// Set once a full `active_refresh_state` cycle has completed since connecting, so
     /// `skip_refresh_after_eq_write` has real evidence before it ever skips anything.
-    pub active_refresh_attempted: bool,
+    active_refresh_attempted: bool,
 }
 
 impl DeviceState {
-    pub fn new(product_ids: &[u16], vendor_ids: &[u16]) -> Result<Vec<Self>, DeviceError> {
+    fn new(product_ids: &[u16], vendor_ids: &[u16]) -> Result<Vec<Self>, DeviceError> {
         let hid_api = HidApi::new()?;
         let mut potential_devices = HashSet::new();
         let mut error = Ok(());

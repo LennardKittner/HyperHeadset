@@ -308,7 +308,7 @@ impl DeviceProperties {
             .join("\n")
     }
 
-    pub fn to_string_with_readonly_info(&self, padding: usize) -> String {
+    fn to_string_with_readonly_info(&self, padding: usize) -> String {
         self.get_properties()
             .iter()
             .filter_map(|prop| {

@@ -15,7 +15,6 @@ mod frontend;
 //TODO:
 // - handle eq stuff
 // - README
-// - decide what should be pub and what pub(crate)
 // - persist setting to file probably the application argument struct
 // - logging use standard crate
 //

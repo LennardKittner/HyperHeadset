@@ -1,13 +1,15 @@
-#[cfg(target_os = "linux")]
 use std::io;
 use std::process::Command;
 /// How long to wait for the system mute to follow the first MicMute press before deciding that
 /// nothing handles the key.
 const MIC_MUTE_KEY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+use enigo::{Direction, Key, Keyboard};
+use hyper_headset::debug_println;
+use std::time::{Duration, Instant};
 
 /// Returns whether the default microphone is muted, or `None` if `pactl` is unavailable or
 /// fails.
-pub fn is_default_microphone_muted() -> Option<bool> {
+fn is_default_microphone_muted() -> Option<bool> {
     let output = Command::new("pactl")
         .args(["get-source-mute", "@DEFAULT_SOURCE@"])
         .output()
@@ -28,8 +30,7 @@ pub fn is_default_microphone_muted() -> Option<bool> {
 }
 
 /// Mutes or unmutes the default microphone with `pactl`.
-#[cfg(target_os = "linux")]
-pub fn set_default_microphone_mute(muted: bool) -> io::Result<()> {
+fn set_default_microphone_mute(muted: bool) -> io::Result<()> {
     let status = Command::new("pactl")
         .args([
             "set-source-mute",
@@ -46,7 +47,7 @@ pub fn set_default_microphone_mute(muted: bool) -> io::Result<()> {
 }
 
 /// Makes the system mute follow the headset's by pressing MicMute, for `--press-mute-key`.
-pub struct SystemMute {
+pub(super) struct SystemMute {
     enigo: enigo::Enigo,
     /// Whether pressing MicMute changes the system mute, found out on the first press. It
     /// doesn't where nothing handles the key (e.g. Hyprland without a bind for it).
@@ -54,7 +55,7 @@ pub struct SystemMute {
 }
 
 impl SystemMute {
-    pub fn new(enigo: enigo::Enigo) -> Self {
+    pub(super) fn new(enigo: enigo::Enigo) -> Self {
         Self {
             enigo,
             key_sets_mute: None,
@@ -62,9 +63,7 @@ impl SystemMute {
     }
 
     /// Makes the system mute follow the headset's after it changed from `was_muted` to `muted`.
-    pub fn sync(&mut self, was_muted: Option<bool>, muted: Option<bool>) {
-        use hyper_headset::debug_println;
-
+    pub(super) fn sync(&mut self, was_muted: Option<bool>, muted: Option<bool>) {
         let (Some(was_muted), Some(muted)) = (was_muted, muted) else {
             return;
         };
@@ -103,8 +102,6 @@ impl SystemMute {
     }
 
     fn press_key(&mut self) {
-        use enigo::{Direction, Key, Keyboard};
-
         if let Err(e) = self.enigo.key(Key::MicMute, Direction::Click) {
             eprintln!("Failed to press key on mute: {e}");
         }
@@ -113,10 +110,7 @@ impl SystemMute {
 
 /// Waits up to [`MIC_MUTE_KEY_TIMEOUT`] for the system mute to become `muted`. Returns `None` if
 /// `pactl` couldn't tell.
-#[cfg(target_os = "linux")]
 fn system_mute_follows(muted: bool) -> Option<bool> {
-    use std::time::{Duration, Instant};
-
     let deadline = Instant::now() + MIC_MUTE_KEY_TIMEOUT;
     let mut answered = false;
     loop {
@@ -132,7 +126,6 @@ fn system_mute_follows(muted: bool) -> Option<bool> {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn set_system_mute(muted: bool) {
     if let Err(e) = set_default_microphone_mute(muted) {
         eprintln!("Failed to set the system mute: {e}");

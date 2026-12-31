@@ -121,14 +121,14 @@ fn set_default_audio_sink(sink_name: &str) -> io::Result<()> {
 }
 
 /// Automatically switches the default Linux audio output sink when the headset powers on or off.
-pub struct AudioSwitcher {
+pub(super) struct AudioSwitcher {
     fallback_sink: Option<String>,
     previous_sink: Option<String>,
     last_connected: Option<bool>,
 }
 
 impl AudioSwitcher {
-    pub fn new(fallback_sink: Option<String>) -> Self {
+    pub(super) fn new(fallback_sink: Option<String>) -> Self {
         Self {
             fallback_sink,
             previous_sink: None,
@@ -136,7 +136,7 @@ impl AudioSwitcher {
         }
     }
 
-    pub fn sync(&mut self, props: &DeviceProperties, force_sync: bool) {
+    pub(super) fn sync(&mut self, props: &DeviceProperties, force_sync: bool) {
         let Some(connected) = props.connected else {
             return;
         };

@@ -120,7 +120,7 @@ async fn handle_tray_events(events: Vec<GenericEvent>, application_state: &mut A
     sync_application_state(application_state).await;
 }
 
-pub async fn mmain() {
+pub(crate) async fn mmain() {
     // This is blocking, which is not good inside a tokio async function. However, it only happens
     // once on startup and only if the rules do not exist.
     // So making this async is not worth the effort.

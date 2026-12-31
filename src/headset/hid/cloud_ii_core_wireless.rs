@@ -5,8 +5,8 @@ use crate::{
 use std::time::Duration;
 
 const HP: u16 = 0x03F0;
-pub const VENDOR_IDS: [u16; 1] = [HP];
-pub const PRODUCT_IDS: [u16; 2] = [0x069F, 0x0995];
+pub(super) const VENDOR_IDS: [u16; 1] = [HP];
+pub(super) const PRODUCT_IDS: [u16; 2] = [0x069F, 0x0995];
 
 const BASE_PACKET: [u8; 64] = {
     let mut packet = [0; 64];
@@ -38,12 +38,12 @@ const SET_PLAY_BACK_MUTE_CMD_ID: u8 = 4;
 const GET_NOISE_GATE_CMD_ID: u8 = 141;
 const SET_NOISE_GATE_CMD_ID: u8 = 15;
 
-pub struct CloudIICoreWireless {
+pub(super) struct CloudIICoreWireless {
     state: DeviceState,
 }
 
 impl CloudIICoreWireless {
-    pub fn new_from_state(state: DeviceState) -> Self {
+    pub(super) fn new_from_state(state: DeviceState) -> Self {
         let mut state = state;
         state.device_properties.connected = Some(true);
         CloudIICoreWireless { state }

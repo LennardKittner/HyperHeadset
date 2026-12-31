@@ -5,11 +5,11 @@ use similar::TextDiff;
 
 use crate::debug_println;
 
-pub const UDEV_RULE_PATH_ETC: &str = "/etc/udev/rules.d/99-HyperHeadset.rules";
-pub const UDEV_RULE_PATH_USR_LIB: &str = "/usr/lib/udev/rules.d/99-HyperHeadset.rules";
-pub const UDEV_RULES: &str = include_str!("./../99-HyperHeadset.rules");
-pub const NO_AUTO_UDEV_ENV: &str = "HYPERHEADSET_NO_AUTO_UDEV";
-pub const RULE_CREATION_DELY: Duration = Duration::from_millis(500);
+const UDEV_RULE_PATH_ETC: &str = "/etc/udev/rules.d/99-HyperHeadset.rules";
+const UDEV_RULE_PATH_USR_LIB: &str = "/usr/lib/udev/rules.d/99-HyperHeadset.rules";
+const UDEV_RULES: &str = include_str!("./../99-HyperHeadset.rules");
+const NO_AUTO_UDEV_ENV: &str = "HYPERHEADSET_NO_AUTO_UDEV";
+const RULE_CREATION_DELY: Duration = Duration::from_millis(500);
 
 /// show a message to the user this can happen via the terminal or GUI depending on how the
 /// application was launched
@@ -52,7 +52,7 @@ pub fn check_rule(path: &str, rules: &str) -> RuleState {
 }
 
 /// make this application act as an askpass
-pub fn act_as_askpass_handler() -> ! {
+fn act_as_askpass_handler() -> ! {
     let a = dialog::Password::new("Created rule at /usr/lib/udev/rules.d/99-HyperHeadset.rules")
         .title("HyperHeadset")
         .show()
