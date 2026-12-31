@@ -250,8 +250,8 @@ Because the action only toggles Discord's state, you may need to synchronize it 
 ## Contributing / TODOs
 
 - [ ] Add Docs
-- [ ] Let CLI periodically output the state
 - [ ] Waybar applet
+- [x] Let CLI periodically output the state
 - [x] Add to crates.io
 - [x] Update ksni
 - [x] Optional CLI output in JSON
