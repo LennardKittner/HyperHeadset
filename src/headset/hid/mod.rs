@@ -5,12 +5,13 @@ mod cloud_ii_wireless;
 mod cloud_ii_wireless_dts;
 mod cloud_iii_s_wireless;
 mod cloud_iii_wireless;
+mod omen_hyperx_wireless;
 
 use self::{
     cloud_alpha_wireless::CloudAlphaWireless, cloud_flight_wireless::CloudFlightWireless,
     cloud_ii_core_wireless::CloudIICoreWireless, cloud_ii_wireless::CloudIIWireless,
     cloud_ii_wireless_dts::CloudIIWirelessDTS, cloud_iii_s_wireless::CloudIIISWireless,
-    cloud_iii_wireless::CloudIIIWireless,
+    cloud_iii_wireless::CloudIIIWireless, omen_hyperx_wireless::OmenHyperXWireless,
 };
 use super::{
     DeviceError,
@@ -70,6 +71,11 @@ const DEVICE_REGISTER: &[DeviceEntry] = &[
         vendor_ids: &cloud_flight_wireless::VENDOR_IDS,
         product_ids: &cloud_flight_wireless::PRODUCT_IDS,
         factory: |s| Box::new(CloudFlightWireless::new_from_state(s)),
+    },
+    DeviceEntry {
+        vendor_ids: &omen_hyperx_wireless::VENDOR_IDS,
+        product_ids: &omen_hyperx_wireless::PRODUCT_IDS,
+        factory: |s| Box::new(OmenHyperXWireless::new_from_state(s)),
     },
 ];
 
